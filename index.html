@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fractured Archive Sim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a raid-planning desk. Header strip, two tabs (Gear, Simulate), results below the run controls. */
+:root {
+  --bg: #f1eff5; --panel: #ffffff; --panel-2: #f6f4fa; --line: #dcd7e6; --fg: #1d1a26; --muted: #635d72;
+  --accent: #7a5a12; --accent-bg: #f4e7c6; --void: #6a4fc4; --void-bg: #ebe5fb;
+  --good: #2f7d4f; --bad: #b2453a;
+  --set-a: #6a4fc4; --set-b: #b07c12; --set-c: #2f8a8a;
+  --font-display: "Cinzel", "Trajan Pro", Georgia, serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15131c; --panel: #1d1a27; --panel-2: #24202f; --line: #353047; --fg: #ece8f4; --muted: #a59fb6;
+  --accent: #e0b65a; --accent-bg: #3a2f17; --void: #a88cf2; --void-bg: #2c2443;
+  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15131c; --panel: #1d1a27; --panel-2: #24202f; --line: #353047; --fg: #ece8f4; --muted: #a59fb6;
+  --accent: #e0b65a; --accent-bg: #3a2f17; --void: #a88cf2; --void-bg: #2c2443;
+  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; color-scheme: dark }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 48px }
+.wrap { max-width: 1180px; margin: 0 auto }
+header { padding-block: 28px 18px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-end; justify-content: space-between }
+h1 { font-family: var(--font-display); font-size: clamp(1.6rem, 3.6vw, 2.3rem); margin: 0; letter-spacing: .02em; text-wrap: balance }
+h1 span { color: var(--void) }
+.lede { color: var(--muted); margin: 4px 0 0; max-width: 62ch }
+h2 { font-family: var(--font-display); font-size: 1.15rem; margin: 0; letter-spacing: .03em }
+h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 0 0 8px; font-weight: 600 }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 20px; overflow-x: auto }
+.tabs a { padding: 10px 16px; color: var(--muted); text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent; white-space: nowrap }
+.tabs a[aria-current="page"] { color: var(--fg); border-color: var(--void) }
+.tabs a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--void); outline-offset: 2px }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px }
+.stack { display: grid; gap: 14px }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); border-radius: 8px; padding: 7px 12px; cursor: pointer }
+button:hover { border-color: var(--void) }
+button.primary { background: var(--void); border-color: var(--void); color: #fff; font-weight: 600; padding: 9px 18px }
+button.primary:disabled { opacity: .55; cursor: default }
+button.chip { padding: 5px 11px; border-radius: 99px }
+button.chip[aria-pressed="true"] { background: var(--void-bg); border-color: var(--void); color: var(--fg); font-weight: 600 }
+input, select { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; min-width: 0 }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--void) }
+label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer }
+.settabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px }
+.settabs button { display: inline-flex; gap: 8px; align-items: center }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none }
+.loadout { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; min-width: 0; position: relative }
+.loadout:focus-within { z-index: 5 }
+.loadout header { padding: 0 0 10px; display: flex; justify-content: space-between; align-items: center }
+.slots { display: grid; grid-template-columns: 64px 1fr; gap: 5px 8px; align-items: center }
+.slots label { font-size: .78rem; color: var(--muted); text-transform: capitalize }
+.slots input { width: 100% }
+.slots .bad { border-color: var(--bad) }
+.combo { position: relative; min-width: 0 }
+.combo .menu { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 3px); max-height: 260px; overflow-y: auto; margin: 0; padding: 4px;
+  list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18) }
+.combo .menu li { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: .88rem }
+.combo .menu li[aria-selected="true"], .combo .menu li:hover { background: var(--void-bg) }
+.combo .menu li.none { color: var(--muted); cursor: default; background: none }
+.opts { display: grid; grid-template-columns: 64px 1fr; gap: 5px 8px; margin-top: 10px; align-items: center; font-size: .9rem }
+.opts label { font-size: .78rem; color: var(--muted) }
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px }
+.skills label { font-size: .75rem; color: var(--muted); display: grid; gap: 2px }
+.skills input { width: 100% }
+.mini { width: 100%; border-collapse: collapse; font-size: .82rem; margin-top: 12px; font-variant-numeric: tabular-nums }
+.mini th, .mini td { text-align: right; padding: 3px 4px; border-top: 1px solid var(--line) }
+.mini th:first-child, .mini td:first-child { text-align: left }
+.mini th { font-weight: 600; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em }
+.mono { font-family: var(--font-data) }
+.path { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px }
+.stop { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; display: grid; gap: 6px; align-content: start }
+.stop .n { font-family: var(--font-data); font-size: .72rem; color: var(--muted) }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 14px }
+.field { display: grid; gap: 4px; font-size: .85rem }
+.field > span { color: var(--muted); font-size: .78rem }
+.progress { height: 6px; background: var(--panel-2); border-radius: 99px; overflow: hidden; flex: 1; min-width: 120px }
+.progress i { display: block; height: 100%; width: 0; background: var(--void); transition: width .15s }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; border-top: 3px solid var(--c, var(--void)) }
+.big { font-family: var(--font-data); font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1 }
+.sub { color: var(--muted); font-size: .82rem }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel) }
+table.res { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .88rem; min-width: 560px }
+table.res th, table.res td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top }
+table.res th:first-child, table.res td:first-child { text-align: left }
+table.res thead th { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600 }
+table.res tbody tr:last-child td { border-bottom: 0 }
+.t { font-family: var(--font-data); font-weight: 600 }
+.range { color: var(--muted); font-size: .76rem; display: block }
+.pill { display: inline-block; font-size: .7rem; padding: 1px 7px; border-radius: 99px; background: var(--accent-bg); color: var(--accent); font-weight: 600; margin-left: 6px; vertical-align: 1px }
+.pill.seen { background: var(--void-bg); color: var(--void) }
+details { margin-top: 10px }
+summary { cursor: pointer; color: var(--muted); font-size: .85rem }
+.phases { font-size: .8rem; color: var(--muted); margin-top: 4px }
+.chart svg { width: 100%; height: auto; display: block }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .82rem; margin-top: 6px }
+.note { color: var(--muted); font-size: .85rem; max-width: 75ch }
+.note li { margin-bottom: 4px }
+.err { color: var(--bad); font-size: .85rem }
+.empty { color: var(--muted); padding: 22px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r) }
+@media (max-width: 520px) { .big { font-size: 1.6rem } }
+@media (prefers-reduced-motion: reduce) { .progress i { transition: none } }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Fractured Archive <span>Sim</span></h1>
+      <p class="lede">Runs the raid thousands of times with your gear. Boss HP, downtime and phase timing come from your own fight logs; damage comes from the OSRS DPS formulas.</p>
+    </div>
+    <div class="sub" id="engineState">Loading the DPS engine…</div>
+  </header>
+
+  <nav class="tabs" aria-label="Sections">
+    <a href="#gear" id="tab-gear">Gear</a>
+    <a href="#simulate" id="tab-simulate">Simulate</a>
+    <a href="#how" id="tab-how">How it works</a>
+  </nav>
+
+  <!-- GEAR -->
+  <section id="view-gear" hidden>
+    <div class="settabs" id="setTabs" role="tablist" aria-label="Gear sets"></div>
+    <div class="panel stack" id="setEditor"></div>
+  </section>
+
+  <!-- SIMULATE -->
+  <section id="view-simulate" hidden>
+    <div class="panel">
+      <div class="row" style="justify-content:space-between">
+        <h2>Raid</h2>
+        <span class="sub">Rooms in the order you meet them; pick one of each pair</span>
+      </div>
+      <div class="path" id="path" style="margin-top:12px"></div>
+      <div class="controls">
+        <div class="field"><span>Team size</span><div class="row" id="teamChips" role="group" aria-label="Team size"></div></div>
+        <div class="field"><span>Sets to compare</span><div class="row" id="setChips"></div></div>
+        <label class="field" for="runs"><span>Raids per set</span><input id="runs" type="number" min="100" max="20000" step="100" value="2000"></label>
+        <label class="field" for="seed"><span>Seed (same seed, same results)</span><input id="seed" type="number" min="1" value="69"></label>
+        <label class="field" for="uptime"><span>Attack uptime: <b id="uptimeVal">90%</b> of possible attacks</span><input id="uptime" type="range" min="60" max="100" value="90"></label>
+        <label class="inline field" for="useExtra" style="align-self:end"><input id="useExtra" type="checkbox" checked> Add thrall and mechanic damage seen in my logs</label>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="runBtn" disabled>Run</button>
+        <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+        <span class="sub" id="runState"></span>
+      </div>
+    </div>
+    <div id="results" class="stack" style="margin-top:18px"></div>
+  </section>
+
+  <!-- HOW -->
+  <section id="view-how" hidden>
+    <div class="panel note" id="howText"></div>
+  </section>
+</div>
+
+
+<script src="engine.js"></script>
+<script src="sim.js"></script>
+<script>
+(() => {
+  const E = window.TFAEngine, S = window.TFASim;
+  const SLOTS = ['weapon', 'ammo', 'head', 'cape', 'neck', 'body', 'shield', 'legs', 'hands', 'feet', 'ring'];
+  const STYLES = [['melee', 'Melee'], ['ranged', 'Ranged'], ['magic', 'Magic']];
+  const SET_COLORS = ['var(--set-a)', 'var(--set-b)', 'var(--set-c)'];
+  const SKILLS = [['atk', 'Attack'], ['str', 'Strength'], ['def', 'Defence'], ['ranged', 'Ranged'], ['magic', 'Magic'], ['prayer', 'Prayer'], ['hp', 'Hitpoints']];
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmt = (s) => { if (!isFinite(s)) return '–'; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  let LOGS = null, EXTRA = null;
+
+  // ---------- items ----------
+  const byId = new Map(); const byLabel = {}; const labelOf = new Map(); const bySlot = {};
+
+  /** Items for a slot matching every word typed, closest first. */
+  function searchItems(slot, text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean); const list = bySlot[slot] || [];
+    if (!words.length) return list.slice(0, 60);
+    const hits = list.filter((x) => words.every((w) => x.lower.includes(w)));
+    const q = text.toLowerCase().trim();
+    const odd = (x) => /halloween|unobtainable|pete kayer|uncharged|broken|deadman|\(l\)|beta|tournament|bh\)|last man/.test(x.lower) ? 1 : 0;
+    hits.sort((a, b) => odd(a) - odd(b) || (b.lower.startsWith(q) - a.lower.startsWith(q)) || a.label.length - b.label.length || a.label.localeCompare(b.label));
+    return hits.slice(0, 60);
+  }
+
+  /** A text box that searches the item list as you type; picking an item calls onPick(id or null). */
+  function itemCombo(input, slot, onPick) {
+    const wrap = input.parentElement; const menu = document.createElement('ul'); menu.className = 'menu'; menu.hidden = true;
+    menu.setAttribute('role', 'listbox'); menu.id = input.id + '-menu'; wrap.appendChild(menu);
+    input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-controls', menu.id); input.autocomplete = 'off';
+    let items = [], active = 0; const start = input.value;
+    const draw = () => {
+      items = searchItems(slot, input.value === start && document.activeElement === input && !input.dataset.typed ? '' : input.value);
+      menu.innerHTML = items.length ? items.map((it, i) => `<li role="option" data-i="${i}" aria-selected="${i === active}">${esc(it.label)}</li>`).join('')
+        : '<li class="none">No item with that name for this slot</li>';
+      menu.hidden = false; input.setAttribute('aria-expanded', 'true');
+      const cur = menu.querySelector('[aria-selected="true"]'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+    };
+    const close = () => { menu.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+    const pick = (it) => { close(); input.value = it ? it.label : ''; input.classList.remove('bad'); onPick(it ? it.id : null); };
+    input.addEventListener('focus', () => { active = 0; input.select(); draw(); });
+    input.addEventListener('input', () => { input.dataset.typed = '1'; active = 0; draw(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); draw(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); draw(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (!input.value.trim()) pick(null); else if (items[active]) pick(items[active]); }
+      else if (e.key === 'Escape') { input.value = start; close(); input.blur(); }
+    });
+    menu.addEventListener('mousedown', (e) => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(items[+li.dataset.i]); } });
+    input.addEventListener('blur', () => setTimeout(() => {
+      if (menu.hidden) return; close();
+      const v = input.value.trim();
+      if (!v) { if (start) pick(null); return; }
+      if (v === start) return;
+      const exact = idFor(slot, v); if (exact != null) pick({ id: exact, label: labelOf.get(exact) });
+      else if (items.length === 1) pick(items[0]);
+      else input.classList.add('bad');
+    }, 120));
+  }
+  if (E) {
+    const counts = {};
+    for (const it of E.items) { const k = it.slot + '|' + it.name; counts[k] = (counts[k] || 0) + 1; }
+    for (const it of E.items) {
+      byId.set(it.id, it);
+      const label = counts[it.slot + '|' + it.name] > 1 && it.version ? `${it.name} (${it.version})` : it.name;
+      labelOf.set(it.id, label);
+      (byLabel[it.slot] = byLabel[it.slot] || new Map()).set(label.toLowerCase(), it.id);
+    }
+    for (const slot of SLOTS) {
+      bySlot[slot] = E.items.filter((x) => x.slot === slot).map((it) => ({ id: it.id, label: labelOf.get(it.id), lower: labelOf.get(it.id).toLowerCase() }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    }
+  }
+  const idFor = (slot, name) => {
+    const m = byLabel[slot]; if (!m) return null;
+    const exact = m.get(name.toLowerCase()); if (exact != null) return exact;
+    for (const v of ['charged', 'restored', 'normal', 'unpoisoned']) for (const [label, id] of m) if (label === name.toLowerCase() + ' (' + v + ')') return id;
+    for (const [label, id] of m) if (label.startsWith(name.toLowerCase() + ' (')) return id;
+    return null;
+  };
+  const potionId = (n) => E ? (E.potions.find((p) => p.name === n) || {}).id : null;
+  const prayerId = (n) => E ? (E.prayers.find((p) => p.name === n) || {}).id : null;
+
+  // ---------- default sets ----------
+  function loadout(style, gear, extra) {
+    const equipment = {};
+    for (const [slot, name] of Object.entries(gear)) equipment[slot] = idFor(slot, name);
+    return Object.assign({ equipment, potions: [], prayers: [], styleIndex: 0, spellName: null }, extra);
+  }
+  function defaultSets() {
+    if (!E) return [];
+    const melee = (weapon) => loadout('melee', { weapon, head: 'Torva full helm', body: 'Torva platebody', legs: 'Torva platelegs', neck: 'Amulet of rancour', cape: 'Infernal cape', hands: 'Ferocious gloves', feet: 'Primordial boots', ring: 'Ultor ring' },
+      { potions: [potionId('Super combat')], prayers: [prayerId('Piety')], styleIndex: weapon === 'Obligator' ? 0 : 1 });
+    const ranged = (weapon, ammo) => loadout('ranged', { weapon, ammo, head: 'Masori mask (f)', body: 'Masori body (f)', legs: 'Masori chaps (f)', neck: 'Necklace of anguish', cape: "Dizana's quiver", hands: 'Zaryte vambraces', feet: 'Pegasian boots', ring: 'Venator ring' },
+      { potions: [potionId('Ranging potion')], prayers: [prayerId('Rigour')], styleIndex: 1 });
+    const skills = { atk: 99, str: 99, def: 99, ranged: 99, magic: 99, prayer: 99, hp: 99 };
+    return [
+      { name: 'Obligator + bow', skills, melee: melee('Obligator'), ranged: ranged('Twisted bow', 'Dragon arrow'), magic: null },
+      { name: 'Obligator + Ascension', skills, melee: melee('Obligator'), ranged: ranged('Ascension crossbows', 'Ascension bolts'), magic: null },
+      { name: 'Scythe + bow', skills, melee: melee('Scythe of Vitur'), ranged: ranged('Twisted bow', 'Dragon arrow'), magic: null },
+    ];
+  }
+  const emptyLoadout = () => ({ equipment: {}, potions: [], prayers: [], styleIndex: 0, spellName: null });
+
+  let sets;
+  try { sets = JSON.parse(localStorage.getItem('tfasim.sets') || 'null'); } catch (e) { sets = null; }
+  if (!Array.isArray(sets) || sets.length !== 3) sets = defaultSets();
+  let activeSet = 0;
+  const save = () => { try { localStorage.setItem('tfasim.sets', JSON.stringify(sets)); } catch (e) { /* private window */ } };
+
+  // ---------- gear editor ----------
+  function renderSetTabs() {
+    const el = $('#setTabs'); el.innerHTML = '';
+    sets.forEach((s, i) => {
+      const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('role', 'tab');
+      b.setAttribute('aria-pressed', String(i === activeSet));
+      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span>Set ${'ABC'[i]}: ${esc(s.name)}`;
+      b.onclick = () => { activeSet = i; renderSetTabs(); renderEditor(); };
+      el.appendChild(b);
+    });
+  }
+
+  function withSkills(l, set) { return l && Object.assign({}, l, { skills: set.skills }); }
+
+  function dpsTable(set, style) {
+    const l = withSkills(set[style], set);
+    if (!l || !l.equipment.weapon) return '<p class="sub" style="margin:10px 0 0">No weapon: this style is skipped.</p>';
+    let rows = '';
+    const seen = new Set();
+    for (const room of S.ROOMS) for (const ph of room.phases) {
+      const key = ph.id + '|' + ph.version + '|' + (ph.phase || ''); if (seen.has(key)) continue; seen.add(key);
+      let cell = '<td colspan="3">–</td>';
+      if (!(ph.noMelee && style === 'melee')) {
+        try { const r = E.attackProfile(l, ph.id, ph.version, 1, ph.phase); cell = `<td>${r.maxHit}</td><td>${(r.accuracy * 100).toFixed(1)}%</td><td>${r.dps.toFixed(2)}</td>`; }
+        catch (e) { cell = '<td colspan="3" class="err">error</td>'; }
+      } else cell = '<td colspan="3" class="sub">can\'t reach it</td>';
+      rows += `<tr><td>${esc(room.name === ph.label ? room.name : room.name + ' · ' + ph.label)}</td>${cell}</tr>`;
+    }
+    return `<details><summary>Max hit, accuracy and DPS against each boss</summary><table class="mini"><thead><tr><th>Boss</th><th>Max</th><th>Acc</th><th>DPS</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+  }
+
+  function renderEditor() {
+    const set = sets[activeSet]; const ed = $('#setEditor');
+    ed.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <label class="field" for="setName" style="flex:1;min-width:220px"><span>Set name</span><input id="setName" value="${esc(set.name)}"></label>
+        <div class="row">
+          <button id="copyPrev">Copy from Set ${'ABC'[(activeSet + 2) % 3]}</button>
+          <button id="resetSet">Reset to example</button>
+        </div>
+      </div>
+      <div><h3>Levels</h3><div class="skills">${SKILLS.map(([k, n]) => `<label for="sk-${k}">${n}<input id="sk-${k}" type="number" min="1" max="99" value="${set.skills[k]}"></label>`).join('')}</div></div>
+      <div class="grid3" id="loadouts"></div>`;
+    $('#setName').oninput = (e) => { set.name = e.target.value || 'Set ' + 'ABC'[activeSet]; save(); renderSetTabs(); };
+    for (const [k] of SKILLS) $('#sk-' + k).onchange = (e) => { set.skills[k] = Math.max(1, Math.min(99, +e.target.value || 99)); save(); renderEditor(); };
+    $('#copyPrev').onclick = () => { const src = sets[(activeSet + 2) % 3]; sets[activeSet] = JSON.parse(JSON.stringify(Object.assign({}, src, { name: set.name }))); save(); renderEditor(); };
+    $('#resetSet').onclick = () => { sets[activeSet] = defaultSets()[activeSet]; save(); renderSetTabs(); renderEditor(); };
+    const box = $('#loadouts');
+    for (const [style, title] of STYLES) box.appendChild(loadoutCard(set, style, title));
+  }
+
+  function loadoutCard(set, style, title) {
+    const l = set[style] || emptyLoadout();
+    const card = document.createElement('div'); card.className = 'loadout';
+    const p = `${activeSet}-${style}`;
+    const styles = E.stylesFor(l.equipment.weapon ?? null);
+    const pots = E.potions.map((x) => `<option value="${x.id}" ${l.potions[0] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    const prs = E.prayers.filter((x) => !x.combat || x.combat === style).map((x) => `<option value="${x.id}" ${l.prayers[0] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    const spells = style === 'magic' ? E.spellList.map((s) => `<option ${l.spellName === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '';
+    card.innerHTML = `<header><h2>${title}</h2><button class="chip" id="clr-${p}">Clear</button></header>
+      <div class="slots">${SLOTS.map((s) => `<label for="sl-${p}-${s}">${s}</label><div class="combo"><input id="sl-${p}-${s}" placeholder="none: type to search" value="${esc(l.equipment[s] != null && labelOf.has(l.equipment[s]) ? labelOf.get(l.equipment[s]) : '')}"></div>`).join('')}</div>
+      <div class="opts">
+        <label for="st-${p}">Style</label><select id="st-${p}">${styles.map((s, i) => `<option value="${i}" ${i === (l.styleIndex || 0) ? 'selected' : ''}>${esc(s.name)} (${esc(s.type || '')})</option>`).join('')}</select>
+        <label for="po-${p}">Potion</label><select id="po-${p}"><option value="">None</option>${pots}</select>
+        <label for="pr-${p}">Prayer</label><select id="pr-${p}"><option value="">None</option>${prs}</select>
+        ${style === 'magic' ? `<label for="sp-${p}">Spell</label><select id="sp-${p}"><option value="">Weapon's own</option>${spells}</select>` : ''}
+      </div>
+      <div class="dps">${dpsTable(set, style)}</div>`;
+    const commit = () => { set[style] = l; save(); };
+    for (const s of SLOTS) {
+      itemCombo(card.querySelector(`#sl-${p}-${s}`), s, (id) => {
+        if (id == null) delete l.equipment[s]; else l.equipment[s] = id;
+        if (s === 'weapon') l.styleIndex = 0;
+        commit(); if (s === 'weapon') refreshCard(); else refreshDps();
+      });
+    }
+    card.querySelector(`#st-${p}`).onchange = (e) => { l.styleIndex = +e.target.value; commit(); refreshDps(); };
+    card.querySelector(`#po-${p}`).onchange = (e) => { l.potions = e.target.value ? [+e.target.value] : []; commit(); refreshDps(); };
+    card.querySelector(`#pr-${p}`).onchange = (e) => { l.prayers = e.target.value ? [+e.target.value] : []; commit(); refreshDps(); };
+    const sp = card.querySelector(`#sp-${p}`); if (sp) sp.onchange = (e) => { l.spellName = e.target.value || null; commit(); refreshDps(); };
+    card.querySelector(`#clr-${p}`).onclick = () => { set[style] = emptyLoadout(); save(); renderEditor(); };
+    function refreshDps() { card.querySelector('.dps').innerHTML = dpsTable(set, style); }
+    function refreshCard() { const n = loadoutCard(set, style, title); card.replaceWith(n); }
+    return card;
+  }
+
+  // ---------- simulate controls ----------
+  const PATH = [
+    { n: 'Room 1', options: ['ag'] }, { n: 'Room 2', options: ['bork', 'ezekiel'] }, { n: 'Room 3', options: ['moia', 'dreadnoth'] },
+    { n: 'Room 4', options: ['xarth'] }, { n: 'Room 5', options: ['ocellus'] }];
+  let choice = { 1: 'bork', 2: 'moia' }; const include = { 0: true, 1: true, 2: true, 3: true, 4: true };
+  let team = 3; const runSets = [true, true, true];
+  const roomBy = Object.fromEntries(S.ROOMS.map((r) => [r.key, r]));
+
+  function renderPath() {
+    const el = $('#path'); el.innerHTML = '';
+    PATH.forEach((p, i) => {
+      const d = document.createElement('div'); d.className = 'stop';
+      const opts = p.options.map((k) => p.options.length > 1
+        ? `<label class="inline"><input type="radio" name="slot${i}" value="${k}" ${choice[i] === k ? 'checked' : ''}> ${esc(roomBy[k].name)}</label>`
+        : `<strong>${esc(roomBy[k].name)}</strong>`).join('');
+      d.innerHTML = `<span class="n">${p.n}</span>${opts}<label class="inline sub"><input type="checkbox" ${include[i] ? 'checked' : ''} data-inc="${i}"> Include</label>`;
+      d.querySelectorAll('input[type=radio]').forEach((r) => r.onchange = () => { choice[i] = r.value; });
+      d.querySelector('[data-inc]').onchange = (e) => { include[i] = e.target.checked; };
+      el.appendChild(d);
+    });
+  }
+  function renderChips() {
+    const t = $('#teamChips'); t.innerHTML = '';
+    for (let n = 1; n <= 5; n++) {
+      const b = document.createElement('button'); b.className = 'chip'; b.textContent = n === 1 ? 'Solo' : n + '-man';
+      b.setAttribute('aria-pressed', String(team === n)); b.onclick = () => { team = n; renderChips(); };
+      t.appendChild(b);
+    }
+    const s = $('#setChips'); s.innerHTML = '';
+    sets.forEach((set, i) => {
+      const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('aria-pressed', String(runSets[i]));
+      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span> ${'ABC'[i]}`;
+      b.title = set.name; b.onclick = () => { runSets[i] = !runSets[i]; renderChips(); };
+      s.appendChild(b);
+    });
+  }
+  $('#uptime').oninput = (e) => { $('#uptimeVal').textContent = e.target.value + '%'; };
+
+  // ---------- run ----------
+  let worker = null;
+  try { worker = new Worker('worker.js'); } catch (e) { worker = null; }
+  let runId = 0;
+  function selectedRooms() { return PATH.map((p, i) => include[i] ? (p.options.length > 1 ? choice[i] : p.options[0]) : null).filter(Boolean); }
+
+  function run() {
+    const chosen = sets.map((s, i) => ({ s, i })).filter((x) => runSets[x.i]);
+    if (!chosen.length) { $('#runState').textContent = 'Pick at least one set.'; return; }
+    const rooms = selectedRooms(); if (!rooms.length) { $('#runState').textContent = 'Include at least one room.'; return; }
+    const opts = {
+      sets: chosen.map(({ s }) => ({ name: s.name, melee: withSkills(s.melee, s), ranged: withSkills(s.ranged, s), magic: withSkills(s.magic, s) })),
+      setIndex: chosen.map((x) => x.i), rooms, team, runs: Math.max(100, Math.min(20000, +$('#runs').value || 2000)),
+      seed: +$('#seed').value || 1, uptime: +$('#uptime').value / 100, useExtra: $('#useExtra').checked, logs: LOGS, extra: EXTRA,
+    };
+    const id = ++runId; $('#runBtn').disabled = true; $('#bar').style.width = '0%'; $('#runState').textContent = 'Running…';
+    const t0 = performance.now();
+    const done = (result) => {
+      if (id !== runId) return;
+      $('#runBtn').disabled = false; $('#bar').style.width = '100%';
+      $('#runState').textContent = `${(opts.runs * opts.sets.length).toLocaleString()} raids in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+      renderResults(result, opts);
+    };
+    if (worker) {
+      worker.onmessage = (e) => {
+        if (e.data.id !== id) return;
+        if (e.data.progress != null) $('#bar').style.width = Math.round(e.data.progress * 100) + '%';
+        else if (e.data.error) { $('#runBtn').disabled = false; $('#runState').innerHTML = `<span class="err">The run failed: ${esc(e.data.error.split('\n')[0])}</span>`; }
+        else done(e.data.result);
+      };
+      worker.onerror = () => { worker = null; setTimeout(() => { try { done(S.runAll(E, opts, null)); } catch (err) { $('#runState').innerHTML = `<span class="err">${esc(err.message)}</span>`; $('#runBtn').disabled = false; } }, 20); };
+      worker.postMessage({ id, opts });
+    } else {
+      setTimeout(() => { try { done(S.runAll(E, opts, null)); } catch (err) { $('#runState').innerHTML = `<span class="err">${esc(err.message)}</span>`; $('#runBtn').disabled = false; } }, 20);
+    }
+  }
+  $('#runBtn').onclick = run;
+
+  // ---------- results ----------
+  function histogram(res, opts) {
+    const series = res.sets.map((s, k) => ({ data: s.raid, color: SET_COLORS[opts.setIndex[k]], name: s.name })).filter((s) => s.data.length);
+    if (!series.length) return '';
+    const all = series.flatMap((s) => s.data); const lo = Math.floor(Math.min(...all) / 10) * 10, hi = Math.ceil(Math.max(...all) / 10) * 10;
+    const bins = 40, w = (hi - lo) / bins || 1;
+    const counts = series.map((s) => { const c = new Array(bins).fill(0); for (const v of s.data) c[Math.min(bins - 1, Math.floor((v - lo) / w))]++; return c.map((x) => x / s.data.length); });
+    const maxC = Math.max(...counts.flat()) || 1;
+    const W = 760, H = 230, L = 40, B = 28, T = 10, R = 10, pw = W - L - R, ph = H - T - B;
+    const x = (v) => L + (v - lo) / (hi - lo || 1) * pw, y = (c) => T + ph - c / maxC * ph;
+    let paths = '';
+    series.forEach((s, k) => {
+      let d = `M${x(lo)},${y(0)}`;
+      counts[k].forEach((c, i) => { d += ` L${x(lo + i * w)},${y(c)} L${x(lo + (i + 1) * w)},${y(c)}`; });
+      d += ` L${x(hi)},${y(0)} Z`;
+      paths += `<path d="${d}" fill="${s.color}" fill-opacity=".16" stroke="${s.color}" stroke-width="1.6"/>`;
+      const med = res.sets.find((r) => r.name === s.name).raidStats.median;
+      paths += `<line x1="${x(med)}" x2="${x(med)}" y1="${T}" y2="${T + ph}" stroke="${s.color}" stroke-dasharray="4 3" stroke-width="1.4"/>`;
+    });
+    let ticks = ''; const step = Math.max(30, Math.ceil((hi - lo) / 6 / 30) * 30);
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks += `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${T + ph}" stroke="var(--line)"/><text x="${x(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--muted)" font-family="var(--font-data)">${fmt(v)}</text>`;
+    return `<div class="panel chart"><div class="row" style="justify-content:space-between"><h2>Raid times</h2><span class="sub">Share of raids at each time; dashed line is the median</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Distribution of simulated raid times">${ticks}<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" stroke="var(--muted)"/>${paths}</svg>
+      <div class="legend">${series.map((s) => `<span><span class="dot" style="background:${s.color}"></span> ${esc(s.name)}</span>`).join('')}</div></div>`;
+  }
+
+  function renderResults(res, opts) {
+    const out = $('#results');
+    const teamName = opts.team === 1 ? 'solo' : opts.team + '-man';
+    const cards = res.sets.map((s, k) => {
+      const c = SET_COLORS[opts.setIndex[k]];
+      if (!s.raidStats) return `<div class="card" style="--c:${c}"><h3>${esc(s.name)}</h3><p class="err">Some rooms have no usable weapon in this set.</p></div>`;
+      const best = Math.min(...res.sets.filter((x) => x.raidStats).map((x) => x.raidStats.median));
+      const diff = s.raidStats.median - best;
+      return `<div class="card" style="--c:${c}"><h3>${esc(s.name)}</h3><div class="big">${fmt(s.raidStats.median)}</div>
+        <div class="sub">median ${teamName} raid · 80% of raids ${fmt(s.raidStats.p10)}–${fmt(s.raidStats.p90)}</div>
+        <div class="sub">${diff > 0.5 ? `<span style="color:var(--bad)">+${fmt(diff)} slower</span> than the fastest set` : res.sets.length > 1 ? '<span style="color:var(--good)">Fastest set</span>' : ''}</div></div>`;
+    }).join('');
+    const head = res.sets.map((s, k) => `<th><span class="dot" style="background:${SET_COLORS[opts.setIndex[k]]}"></span> ${esc(s.name)}</th>`).join('');
+    const rows = res.rooms.map((key) => {
+      const room = roomBy[key]; const first = res.sets[0].rooms[key];
+      const cells = res.sets.map((s) => {
+        const r = s.rooms[key];
+        if (!r.ok) return '<td class="err">no weapon that can hit it</td>';
+        const ph = r.phases.map((p) => `${esc(p.label)}: ${p.loadout} (${esc(p.styleName)}), max ${p.maxHit}, ${p.dps.toFixed(1)} dps`).join('<br>');
+        return `<td><span class="t">${fmt(r.stats.median)}</span><span class="range">${fmt(r.stats.p10)}–${fmt(r.stats.p90)}</span><details><summary>Damage</summary><div class="phases">${ph}</div></details></td>`;
+      }).join('');
+      const logged = first.logged ? `<span class="t">${fmt(first.logged.median)}</span><span class="range">${first.logged.n} of your ${teamName} kills</span>` : `<span class="sub">no ${teamName} logs</span>`;
+      const hpTag = first.hpSeen ? `<span class="pill seen" title="Boss HP at this team size, from your logs">HP ${first.hp.toLocaleString()}</span>` : `<span class="pill" title="No logs at this team size; scaled from the sizes you have">HP ~${first.hp.toLocaleString()}</span>`;
+      const tmpl = first.templates ? `downtime from ${first.templates} ${first.templateFrom === 1 ? 'solo' : first.templateFrom + '-man'} log${first.templates > 1 ? 's' : ''}` : 'no logs: no downtime modelled';
+      return `<tr><td><strong>${esc(room.name)}</strong> ${hpTag}<span class="range">${tmpl}${first.extra ? ` · +${(first.extra / 0.6).toFixed(1)} dps thrall/mechanics per player` : ''}</span></td>${cells}<td>${logged}</td></tr>`;
+    }).join('');
+    const trans = res.sets[0].transitions != null ? `<tr><td>Walking between rooms <span class="range">from your raid totals</span></td>${res.sets.map((s) => `<td><span class="t">${s.transitions != null ? fmt(s.transitions) : '–'}</span></td>`).join('')}<td></td></tr>` : '';
+    out.innerHTML = `<div class="summary">${cards}</div>${histogram(res, opts)}
+      <div class="tablewrap"><table class="res"><thead><tr><th>Room</th>${head}<th>Your logs</th></tr></thead><tbody>${rows}${trans}</tbody></table></div>
+      <p class="note">Times are median, with the middle 80% of raids underneath. Same seed gives the same results, so change one thing in a set and rerun to see what it's worth.</p>`;
+  }
+
+  function renderEmptyResults() {
+    $('#results').innerHTML = '<div class="empty">Press Run to simulate the raid with your sets. Example sets are loaded: the Obligator with a Twisted bow or Ascension crossbows, and a Scythe for comparison.</div>';
+  }
+
+  // ---------- how it works ----------
+  function renderHow() {
+    const n = (room) => Object.values(LOGS[room] || {}).reduce((a, v) => a + v.length, 0);
+    const counts = S.ROOMS.map((r) => `${esc(r.name)}: ${n(r.log)} kills`).join(' · ');
+    $('#howText').innerHTML = `
+      <h2>How it works</h2>
+      <ol>
+        <li><strong>Damage.</strong> For every boss phase, each set's melee, ranged and magic loadouts are run through the OSRS DPS formulas (max hit, accuracy, every possible hit) against that boss's real stats. Each player uses whichever loadout does the most there; melee is skipped while the Archive Guardian is flying.</li>
+        <li><strong>Boss HP.</strong> Taken from your logs at each team size (Bork 1,650 duo, 2,390 trio, 3,780 five-man, and so on). Where you have no logs at a size, it's scaled by about 44% of the duo HP per extra player, which is what your logs show.</li>
+        <li><strong>Downtime.</strong> Each simulated kill copies the gaps from one of your real kills of that room (phase changes, untargetable moments, finales), placed at the same point in the boss's HP. Lead-in and wrap-up time come from the same kill.</li>
+        <li><strong>Thrall and mechanic damage.</strong> Your logs show damage that isn't from normal hits, mostly your thrall and Ocellus' mechanics. With the box ticked, that's added per player at the rate you actually saw.</li>
+        <li><strong>Uptime.</strong> Real raids lose attacks to moving, eating and switching. At 90%, each player attacks about one tick in ten late. Your logs fit roughly 85–95%.</li>
+      </ol>
+      <h3>Your logs in this sim</h3><p>${counts}</p>
+      <h3>Not modelled yet</h3>
+      <ul>
+        <li>Special attacks, and different gear for each teammate (everyone uses the same set).</li>
+        <li>The Dagon'hai trio, since there are no completed kills of it in your logs.</li>
+        <li>Solo Bork, Moia and Ocellus HP, and team Ezekiel and Dreadnoth HP, are estimates.</li>
+      </ul>
+      <h3>Credits</h3>
+      <p>The DPS formulas, boss stats and item stats come from the <a href="https://github.com/weirdgloop/osrs-dps-calc" target="_blank" rel="noopener">OSRS DPS Calculator</a> by Weird Gloop (GPL-3.0), bundled unchanged in this page's engine.js. Inspired by degen19's ToB simulator.</p>`;
+  }
+
+  // ---------- routing ----------
+  function route() {
+    const v = (location.hash || '#simulate').slice(1);
+    const view = ['gear', 'simulate', 'how'].includes(v) ? v : 'simulate';
+    for (const k of ['gear', 'simulate', 'how']) { $('#view-' + k).hidden = k !== view; const t = $('#tab-' + k); if (k === view) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); }
+    if (view === 'simulate') renderChips();
+  }
+  window.addEventListener('hashchange', route);
+
+  // ---------- boot ----------
+  if (!E || !S) { $('#engineState').innerHTML = '<span class="err">The DPS engine didn\'t load. Reload the page.</span>'; return; }
+  Promise.all([fetch('rooms.json').then((r) => r.json()), fetch('extra.json').then((r) => r.json())]).then(([logs, extra]) => {
+    LOGS = logs; EXTRA = extra;
+    const kills = Object.values(logs).reduce((a, d) => a + Object.values(d).reduce((b, v) => b + v.length, 0), 0);
+    $('#engineState').textContent = `${E.items.length.toLocaleString()} items · ${kills} logged kills`;
+    $('#runBtn').disabled = false; renderHow();
+  }).catch(() => { $('#engineState').innerHTML = '<span class="err">Couldn\'t load the log data. Reload the page.</span>'; });
+  renderSetTabs(); renderEditor(); renderPath(); renderChips(); renderEmptyResults(); route();
+})();
+</script>
+
+</body>
+</html>
