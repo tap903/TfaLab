@@ -36,10 +36,13 @@
   // Archive Guardian. HP and the enrage rule from blert.io (225 kills); shield and grounded lengths from my logs.
   // Flying: damage only breaks its shield (shield HP), then it's grounded for a set time and takes real damage.
   // When it lifts off, if its HP is at or below a third it enrages: one more shield, then it stays grounded until it dies.
+  const FORM_SD = 0.12;
   const AG = {
     hp: { 1: 1100, 2: 1100, 3: 1600, 4: 2060, 5: 2520 },
     shield: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
     enrageAt: 1 / 3,
+    // kill-to-kill spread in grounded-phase damage beyond hit luck, fitted to my logs (first grounded phase: 16% spread in trio)
+    formSd: FORM_SD,
     firstDown: 35,
     laterDown: { 1: [41, 47, 58], 2: [14, 14, 15, 17, 17, 20, 23, 27], 3: [14, 14, 15, 17, 17, 17, 19, 22], 4: [14, 15, 16, 17, 18, 20], 5: [14, 14, 15, 16, 17] },
     // share of kills that skip the second grounded phase on blert.io
@@ -87,6 +90,7 @@
     return Math.max(0, extra[room.log + '|' + best]) / best;
   }
 
+  function gauss(R) { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); }
   function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; }
 
   /**
@@ -138,9 +142,11 @@
     const hp0 = AG.hp[k], shieldHp = AG.shield[k], later = AG.laterDown[k];
     let t = tmpl ? tmpl.lead : 6; let hp = hp0; let downs = 0; let afterFirst = null;
     const st = newState(n, R, t, uptime, spec);
-    let state = 'fly', shield = shieldHp, until = 0, enraged = false, guard = 0;
+    let state = 'fly', shield = shieldHp, until = 0, enraged = false, guard = 0, form = 1;
     while (hp > 0 && guard++ < 100000) {
       if (state === 'fly' && shield <= 0) {
+        // how well the team plays each grounded phase (getting to it, spec timing, big hits): varies from kill to kill
+        form = Math.max(0.4, 1 + AG.formSd * gauss(R));
         if (enraged) state = 'final';
         else { state = 'down'; downs++; until = t + (downs === 1 ? AG.firstDown : later[Math.floor(R() * later.length)]); }
       } else if (state === 'down' && t >= until) {
@@ -150,8 +156,8 @@
       }
       const flying = state === 'fly';
       const p = profiles[flying ? 0 : 1];
-      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); if (flying) shield -= d; else hp -= d; }
-      if (thrall) { if (flying) shield -= thrall * n; else hp -= thrall * n; }
+      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); if (flying) shield -= d; else hp -= d * form; }
+      if (thrall) { if (flying) shield -= thrall * n; else hp -= thrall * n * form; }
       tick(st); t++;
     }
     return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, afterFirst };
