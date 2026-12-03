@@ -118,21 +118,25 @@
   const STYLES = ['melee', 'ranged', 'magic'];
 
   /** For each phase, the loadout of the set that does the most damage there (melee can't reach a flying Guardian). */
-  function profilesFor(E, set, room, n) {
+  function profilesFor(E, set, room, n, opts) {
+    const red = (opts && opts.reductions && opts.reductions[room.key]) || null;
+    const force = (opts && opts.styles && opts.styles[room.key]) || 'auto';
     return room.phases.map((ph) => {
       let best = null;
-      for (const style of STYLES) {
+      // a forced style is used wherever it can hit; elsewhere (e.g. melee on a flying Guardian) fall back to the best
+      const forced = force !== 'auto' && !(ph.noMelee && force === 'melee') && set[force] && set[force].equipment && set[force].equipment.weapon;
+      for (const style of (forced ? [force] : STYLES)) {
         const l = set[style];
         if (!l || !l.equipment || !l.equipment.weapon) continue;
         if (ph.noMelee && style === 'melee') continue;
         let r;
-        try { r = E.attackProfile(l, ph.id, ph.version, n, ph.phase); } catch (e) { (profilesFor.errors = profilesFor.errors || []).push(style + ': ' + (e && e.message)); continue; }
+        try { r = E.attackProfile(l, ph.id, ph.version, n, ph.phase, red || undefined); } catch (e) { (profilesFor.errors = profilesFor.errors || []).push(style + ': ' + (e && e.message)); continue; }
         if (r.dps > 0 && (!best || r.dps > best.dps)) best = Object.assign(r, { loadout: style });
       }
       if (!best) return null;
       let c = 0;
       return { cum: best.hits.map((h) => (c += h[1]) / 1), vals: best.hits.map((h) => h[0]), speed: best.speed,
-        dps: best.dps, maxHit: best.maxHit, accuracy: best.accuracy, loadout: best.loadout, styleName: best.styleName, label: ph.label };
+        dps: best.dps, maxHit: best.maxHit, accuracy: best.accuracy, def: best.def, loadout: best.loadout, styleName: best.styleName, label: ph.label };
     });
   }
 
@@ -156,7 +160,7 @@
         const n = opts.team;
         const hpInfo = S.hpFor(room, n, opts.logs);
         const tm = S.templatesFor(room, n, opts.logs);
-        const prof = profilesFor(E, set, room, n);
+        const prof = profilesFor(E, set, room, n, opts);
         const ok = prof.every((p) => p);
         const extra = opts.useExtra ? S.extraFor(room, n, opts.extra) : 0;
         const times = [];
@@ -172,7 +176,7 @@
         const logged = (opts.logs[room.log] || {})[n];
         res.rooms[room.key] = {
           ok, hp: hpInfo.hp, hpSeen: hpInfo.seen, templateFrom: tm.from, templates: tm.list.length, extra,
-          phases: prof.map((p, i) => p && { label: room.phases[i].label, loadout: p.loadout, styleName: p.styleName, dps: p.dps, maxHit: p.maxHit, accuracy: p.accuracy, speed: p.speed }),
+          phases: prof.map((p, i) => p && { label: room.phases[i].label, loadout: p.loadout, styleName: p.styleName, def: p.def, dps: p.dps, maxHit: p.maxHit, accuracy: p.accuracy, speed: p.speed }),
           stats: ok ? S.stats(times) : null,
           logged: logged ? { n: logged.length, median: S.median(logged.map((x) => x.dur)) } : null,
         };

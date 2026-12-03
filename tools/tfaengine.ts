@@ -38,8 +38,10 @@ export function buildPlayer(l: Loadout, monster: Pick<Monster, 'id'>): Player {
     for (const s of SKILLS) boosts[s] = Math.max(boosts[s], (r as any)[s] ?? 0);
   }
   const styles = getCombatStylesForCategory(equipment.weapon?.category || EquipmentCategory.NONE);
-  const style = styles[Math.min(l.styleIndex ?? 0, styles.length - 1)];
+  let style = styles[Math.min(l.styleIndex ?? 0, styles.length - 1)];
   const spell = l.spellName ? spells.find((s) => s.name === l.spellName) ?? null : null;
+  // a chosen spell is always cast: use the weapon's casting style if the picked style isn't one
+  if (spell && style?.type !== 'magic') style = styles.find((s) => s.type === 'magic' && s.name === 'Spell') ?? styles.find((s) => s.type === 'magic') ?? style;
   const base: any = {
     uuid: 'sim', name: 'sim', style, skills, boosts, equipment, prayers: l.prayers ?? [], spell,
     buffs: {
@@ -52,15 +54,20 @@ export function buildPlayer(l: Loadout, monster: Pick<Monster, 'id'>): Player {
   return { ...base, ...bonuses } as Player;
 }
 
-export function monsterFor(id: number, version: string, partySize: number, phase?: string): Monster {
+export interface Reductions { elderMaul?: number; dwh?: number; tonalztic?: number; bgs?: number; arclight?: number; emberlight?: number; vulnerability?: boolean }
+
+export function monsterFor(id: number, version: string, partySize: number, phase?: string, red?: Reductions): Monster {
   const m = getMonsters().find((x) => x.id === id && (x.version || '') === version) ?? getMonsters().find((x) => x.id === id)!;
-  const inputs = { ...createMonsterInputs(id), partySize, phase } as any;
+  const base = createMonsterInputs(id);
+  const defenceReductions = { ...base.defenceReductions } as any;
+  for (const [k, v] of Object.entries(red ?? {})) if (k in defenceReductions && v != null) defenceReductions[k] = typeof v === 'boolean' ? v : Math.max(0, Math.floor(Number(v) || 0));
+  const inputs = { ...base, partySize, phase, defenceReductions } as any;
   return { ...(m as any), inputs } as Monster;
 }
 
 /** Hit distribution for one attack: [[damage, probability], ...], plus speed and max hit. */
-export function attackProfile(l: Loadout, monsterId: number, version: string, partySize: number, phase?: string) {
-  const monster = monsterFor(monsterId, version, partySize, phase);
+export function attackProfile(l: Loadout, monsterId: number, version: string, partySize: number, phase?: string, red?: Reductions) {
+  const monster = monsterFor(monsterId, version, partySize, phase, red);
   const player = buildPlayer(l, monster);
   const calc = new PlayerVsNPCCalc(player, monster, { loadoutName: 'sim', disableMonsterScaling: false } as any);
   const dist = calc.getDistribution();
@@ -73,6 +80,7 @@ export function attackProfile(l: Loadout, monsterId: number, version: string, pa
     expected: dist.getExpectedDamage(),
     accuracy: calc.getHitChance(),
     dps: calc.getDps(),
+    def: (calc as any).monster?.skills?.def,
     style: player.style.type,
     styleName: player.style.name,
   };

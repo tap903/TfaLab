@@ -12,7 +12,7 @@
   --bg: #f1eff5; --panel: #ffffff; --panel-2: #f6f4fa; --line: #dcd7e6; --fg: #1d1a26; --muted: #635d72;
   --accent: #7a5a12; --accent-bg: #f4e7c6; --void: #6a4fc4; --void-bg: #ebe5fb;
   --good: #2f7d4f; --bad: #b2453a;
-  --set-a: #6a4fc4; --set-b: #b07c12; --set-c: #2f8a8a;
+  --set-a: #6a4fc4; --set-b: #b07c12; --set-c: #2f8a8a; --set-d: #b8456b; --set-e: #4a7f2e;
   --font-display: "Cinzel", "Trajan Pro", Georgia, serif;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-data: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -21,11 +21,11 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #15131c; --panel: #1d1a27; --panel-2: #24202f; --line: #353047; --fg: #ece8f4; --muted: #a59fb6;
   --accent: #e0b65a; --accent-bg: #3a2f17; --void: #a88cf2; --void-bg: #2c2443;
-  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; color-scheme: dark } }
+  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; --set-d: #f08aaa; --set-e: #9bd47a; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #15131c; --panel: #1d1a27; --panel-2: #24202f; --line: #353047; --fg: #ece8f4; --muted: #a59fb6;
   --accent: #e0b65a; --accent-bg: #3a2f17; --void: #a88cf2; --void-bg: #2c2443;
-  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; color-scheme: dark }
+  --good: #6fcf97; --bad: #ef8a7c; --set-a: #a88cf2; --set-b: #e0b65a; --set-c: #5fc7c7; --set-d: #f08aaa; --set-e: #9bd47a; color-scheme: dark }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.5;
@@ -56,6 +56,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--void) }
 label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer }
 .settabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px }
 .settabs button { display: inline-flex; gap: 8px; align-items: center }
+.settabs .add { border-style: dashed }
+.redwrap { overflow-x: auto; margin-top: 10px }
+table.red { width: 100%; border-collapse: collapse; font-size: .86rem; min-width: 640px }
+table.red th { text-align: left; font-weight: 500; color: var(--muted); font-size: .74rem; padding: 4px 6px; border-bottom: 1px solid var(--line) }
+table.red td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle }
+table.red input { width: 70px }
+table.red .def { font-family: var(--font-data); white-space: nowrap }
+.seedrow { display: flex; gap: 6px; align-items: center }
+.seedrow input[type=number] { flex: 1; min-width: 0 }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none }
 .loadout { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; min-width: 0; position: relative }
 .loadout:focus-within { z-index: 5 }
@@ -151,10 +160,15 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
         <div class="field"><span>Team size</span><div class="row" id="teamChips" role="group" aria-label="Team size"></div></div>
         <div class="field"><span>Sets to compare</span><div class="row" id="setChips"></div></div>
         <label class="field" for="runs"><span>Raids per set</span><input id="runs" type="number" min="100" max="20000" step="100" value="2000"></label>
-        <label class="field" for="seed"><span>Seed (same seed, same results)</span><input id="seed" type="number" min="1" value="69"></label>
+        <div class="field"><label for="seed">Seed (same seed, same results)</label><div class="seedrow"><input id="seed" type="number" min="1" value="69"><button id="newSeed" type="button" title="Pick a random seed">New</button></div>
+          <label class="inline sub" for="randSeed"><input id="randSeed" type="checkbox"> Random seed every run</label></div>
         <label class="field" for="uptime"><span>Attack uptime: <b id="uptimeVal">90%</b> of possible attacks</span><input id="uptime" type="range" min="60" max="100" value="90"></label>
         <label class="inline field" for="useExtra" style="align-self:end"><input id="useExtra" type="checkbox" checked> Add thrall and mechanic damage seen in my logs</label>
       </div>
+      <details id="redBox" style="margin-top:16px"><summary><strong>Defence reduction and style per boss</strong> <span class="sub" id="redSummary"></span></summary>
+        <p class="sub" style="margin:8px 0 0">Enter the special attacks that land on each boss (Ralos: each splat that hits; Elder maul, DWH: hits that land; BGS: total damage). They're applied before the fight starts, with each boss's defence floor. Style lets you force a loadout for that room, e.g. Magic on Xarth for grasp or surge.</p>
+        <div class="redwrap"><table class="red" id="redTable"></table></div>
+      </details>
       <div class="row" style="margin-top:16px">
         <button class="primary" id="runBtn" disabled>Run</button>
         <div class="progress" aria-hidden="true"><i id="bar"></i></div>
@@ -178,7 +192,8 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
   const E = window.TFAEngine, S = window.TFASim;
   const SLOTS = ['weapon', 'ammo', 'head', 'cape', 'neck', 'body', 'shield', 'legs', 'hands', 'feet', 'ring'];
   const STYLES = [['melee', 'Melee'], ['ranged', 'Ranged'], ['magic', 'Magic']];
-  const SET_COLORS = ['var(--set-a)', 'var(--set-b)', 'var(--set-c)'];
+  const SET_COLORS = ['var(--set-a)', 'var(--set-b)', 'var(--set-c)', 'var(--set-d)', 'var(--set-e)'];
+  const L = 'ABCDE', MAX_SETS = 5;
   const SKILLS = [['atk', 'Attack'], ['str', 'Strength'], ['def', 'Defence'], ['ranged', 'Ranged'], ['magic', 'Magic'], ['prayer', 'Prayer'], ['hp', 'Hitpoints']];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -265,22 +280,25 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
   }
   function defaultSets() {
     if (!E) return [];
-    const melee = (weapon) => loadout('melee', { weapon, head: 'Torva full helm', body: 'Torva platebody', legs: 'Torva platelegs', neck: 'Amulet of rancour', cape: 'Infernal cape', hands: 'Ferocious gloves', feet: 'Primordial boots', ring: 'Ultor ring' },
-      { potions: [potionId('Super combat')], prayers: [prayerId('Piety')], styleIndex: weapon === 'Obligator' ? 0 : 1 });
-    const ranged = (weapon, ammo) => loadout('ranged', { weapon, ammo, head: 'Masori mask (f)', body: 'Masori body (f)', legs: 'Masori chaps (f)', neck: 'Necklace of anguish', cape: "Dizana's quiver", hands: 'Zaryte vambraces', feet: 'Pegasian boots', ring: 'Venator ring' },
+    const melee = (weapon, styleIndex) => loadout('melee', { weapon, head: "Inquisitor's great helm", body: "Inquisitor's hauberk", legs: "Inquisitor's plateskirt", neck: 'Amulet of rancour', cape: 'Infernal cape', hands: 'Ferocious gloves', feet: 'Avernic treads (max)', ring: 'Ultor ring' },
+      { potions: [potionId('Super combat')], prayers: [prayerId('Zeal')], styleIndex });
+    const ranged = (weapon, ammo) => loadout('ranged', { weapon, ammo, head: 'Masori mask (f)', body: 'Masori body (f)', legs: 'Masori chaps (f)', neck: 'Necklace of rupture', cape: "Dizana's quiver", hands: 'Zaryte vambraces', feet: 'Avernic treads (max)', ring: 'Venator ring' },
       { potions: [potionId('Ranging potion')], prayers: [prayerId('Rigour')], styleIndex: 1 });
-    const skills = { atk: 99, str: 99, def: 99, ranged: 99, magic: 99, prayer: 99, hp: 99 };
+    const magic = () => loadout('magic', { weapon: 'Kodai wand', shield: "Elidinis' ward (f)", head: 'Ancestral hat', body: 'Ancestral robe top', legs: 'Ancestral robe bottom', neck: 'Occult necklace', cape: 'Imbued saradomin cape', hands: 'Confliction gauntlets', feet: 'Avernic treads (max)', ring: 'Magus ring' },
+      { potions: [potionId('Saturated heart')], prayers: [prayerId('Augury')], styleIndex: Math.max(0, E.stylesFor(idFor('weapon', 'Kodai wand')).findIndex((x) => x.name === 'Spell')), spellName: 'Undead Grasp' });
+    const skills = () => ({ atk: 99, str: 99, def: 99, ranged: 99, magic: 99, prayer: 99, hp: 99 });
     return [
-      { name: 'Obligator + bow', skills, melee: melee('Obligator'), ranged: ranged('Twisted bow', 'Dragon arrow'), magic: null },
-      { name: 'Obligator + Ascension', skills, melee: melee('Obligator'), ranged: ranged('Ascension crossbows', 'Ascension bolts'), magic: null },
-      { name: 'Scythe + bow', skills, melee: melee('Scythe of Vitur'), ranged: ranged('Twisted bow', 'Dragon arrow'), magic: null },
+      { name: 'Obligator + bow', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), magic: magic() },
+      { name: 'Obligator + Ascension', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Ascension crossbows', 'Ascension bolts'), magic: magic() },
+      { name: 'Scythe + bow', skills: skills(), melee: melee('Scythe of Vitur', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), magic: magic() },
     ];
   }
+  const exampleFor = (i) => { const d = defaultSets(); return JSON.parse(JSON.stringify(d[i] || Object.assign({}, d[0], { name: 'Set ' + L[i] }))); };
   const emptyLoadout = () => ({ equipment: {}, potions: [], prayers: [], styleIndex: 0, spellName: null });
 
   let sets;
   try { sets = JSON.parse(localStorage.getItem('tfasim.sets') || 'null'); } catch (e) { sets = null; }
-  if (!Array.isArray(sets) || sets.length !== 3) sets = defaultSets();
+  if (!Array.isArray(sets) || sets.length < 1 || sets.length > MAX_SETS) sets = defaultSets();
   let activeSet = 0;
   const save = () => { try { localStorage.setItem('tfasim.sets', JSON.stringify(sets)); } catch (e) { /* private window */ } };
 
@@ -290,10 +308,16 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     sets.forEach((s, i) => {
       const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('role', 'tab');
       b.setAttribute('aria-pressed', String(i === activeSet));
-      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span>Set ${'ABC'[i]}: ${esc(s.name)}`;
+      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span>Set ${L[i]}: ${esc(s.name)}`;
       b.onclick = () => { activeSet = i; renderSetTabs(); renderEditor(); };
       el.appendChild(b);
     });
+    if (sets.length < MAX_SETS) {
+      const a = document.createElement('button'); a.className = 'chip add'; a.textContent = '+ Add set';
+      a.title = 'Add a set (starts as a copy of the one you are viewing)';
+      a.onclick = () => { const src = sets[activeSet]; sets.push(JSON.parse(JSON.stringify(Object.assign({}, src, { name: src.name + ' (copy)' })))); runSets[sets.length - 1] = true; activeSet = sets.length - 1; save(); renderSetTabs(); renderEditor(); renderChips(); };
+      el.appendChild(a);
+    }
   }
 
   function withSkills(l, set) { return l && Object.assign({}, l, { skills: set.skills }); }
@@ -321,16 +345,18 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       <div class="row" style="justify-content:space-between">
         <label class="field" for="setName" style="flex:1;min-width:220px"><span>Set name</span><input id="setName" value="${esc(set.name)}"></label>
         <div class="row">
-          <button id="copyPrev">Copy from Set ${'ABC'[(activeSet + 2) % 3]}</button>
+          <select id="copyFrom" aria-label="Copy gear from another set"><option value="">Copy from…</option>${sets.map((x, i) => i === activeSet ? '' : `<option value="${i}">Set ${L[i]}: ${esc(x.name)}</option>`).join('')}</select>
           <button id="resetSet">Reset to example</button>
+          ${sets.length > 1 ? '<button id="removeSet">Remove set</button>' : ''}
         </div>
       </div>
       <div><h3>Levels</h3><div class="skills">${SKILLS.map(([k, n]) => `<label for="sk-${k}">${n}<input id="sk-${k}" type="number" min="1" max="99" value="${set.skills[k]}"></label>`).join('')}</div></div>
       <div class="grid3" id="loadouts"></div>`;
-    $('#setName').oninput = (e) => { set.name = e.target.value || 'Set ' + 'ABC'[activeSet]; save(); renderSetTabs(); };
+    $('#setName').oninput = (e) => { set.name = e.target.value || 'Set ' + L[activeSet]; save(); renderSetTabs(); };
     for (const [k] of SKILLS) $('#sk-' + k).onchange = (e) => { set.skills[k] = Math.max(1, Math.min(99, +e.target.value || 99)); save(); renderEditor(); };
-    $('#copyPrev').onclick = () => { const src = sets[(activeSet + 2) % 3]; sets[activeSet] = JSON.parse(JSON.stringify(Object.assign({}, src, { name: set.name }))); save(); renderEditor(); };
-    $('#resetSet').onclick = () => { sets[activeSet] = defaultSets()[activeSet]; save(); renderSetTabs(); renderEditor(); };
+    $('#copyFrom').onchange = (e) => { if (e.target.value === '') return; const src = sets[+e.target.value]; sets[activeSet] = JSON.parse(JSON.stringify(Object.assign({}, src, { name: set.name }))); save(); renderEditor(); };
+    $('#resetSet').onclick = () => { sets[activeSet] = exampleFor(activeSet); save(); renderSetTabs(); renderEditor(); };
+    const rm = $('#removeSet'); if (rm) rm.onclick = () => { sets.splice(activeSet, 1); runSets.splice(activeSet, 1); activeSet = Math.max(0, activeSet - 1); save(); renderSetTabs(); renderEditor(); renderChips(); };
     const box = $('#loadouts');
     for (const [style, title] of STYLES) box.appendChild(loadoutCard(set, style, title));
   }
@@ -363,7 +389,10 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     card.querySelector(`#st-${p}`).onchange = (e) => { l.styleIndex = +e.target.value; commit(); refreshDps(); };
     card.querySelector(`#po-${p}`).onchange = (e) => { l.potions = e.target.value ? [+e.target.value] : []; commit(); refreshDps(); };
     card.querySelector(`#pr-${p}`).onchange = (e) => { l.prayers = e.target.value ? [+e.target.value] : []; commit(); refreshDps(); };
-    const sp = card.querySelector(`#sp-${p}`); if (sp) sp.onchange = (e) => { l.spellName = e.target.value || null; commit(); refreshDps(); };
+    const sp = card.querySelector(`#sp-${p}`); if (sp) sp.onchange = (e) => {
+      l.spellName = e.target.value || null;
+      if (l.spellName) { const k = styles.findIndex((x) => x.type === 'magic' && x.name === 'Spell'); if (k >= 0 && (styles[l.styleIndex || 0] || {}).type !== 'magic') l.styleIndex = k; }
+      commit(); refreshCard(); };
     card.querySelector(`#clr-${p}`).onclick = () => { set[style] = emptyLoadout(); save(); renderEditor(); };
     function refreshDps() { card.querySelector('.dps').innerHTML = dpsTable(set, style); }
     function refreshCard() { const n = loadoutCard(set, style, title); card.replaceWith(n); }
@@ -375,7 +404,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     { n: 'Room 1', options: ['ag'] }, { n: 'Room 2', options: ['bork', 'ezekiel'] }, { n: 'Room 3', options: ['moia', 'dreadnoth'] },
     { n: 'Room 4', options: ['xarth'] }, { n: 'Room 5', options: ['ocellus'] }];
   let choice = { 1: 'bork', 2: 'moia' }; const include = { 0: true, 1: true, 2: true, 3: true, 4: true };
-  let team = 3; const runSets = [true, true, true];
+  let team = 3; const runSets = sets.map(() => true);
   const roomBy = Object.fromEntries(S.ROOMS.map((r) => [r.key, r]));
 
   function renderPath() {
@@ -400,13 +429,51 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     }
     const s = $('#setChips'); s.innerHTML = '';
     sets.forEach((set, i) => {
+      if (runSets[i] == null) runSets[i] = true;
       const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('aria-pressed', String(runSets[i]));
-      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span> ${'ABC'[i]}`;
+      b.innerHTML = `<span class="dot" style="background:${SET_COLORS[i]}"></span> ${L[i]}`;
       b.title = set.name; b.onclick = () => { runSets[i] = !runSets[i]; renderChips(); };
       s.appendChild(b);
     });
   }
   $('#uptime').oninput = (e) => { $('#uptimeVal').textContent = e.target.value + '%'; };
+
+  // ---------- defence reduction and style per boss ----------
+  const RED_KEYS = [['tonalztic', 'Ralos splats', 12], ['elderMaul', 'Elder maul hits', 6], ['dwh', 'DWH hits', 6], ['bgs', 'BGS damage', 999]];
+  let roomOpts = {};
+  try { roomOpts = JSON.parse(localStorage.getItem('tfasim.rooms') || '{}') || {}; } catch (e) { roomOpts = {}; }
+  const saveRooms = () => { try { localStorage.setItem('tfasim.rooms', JSON.stringify(roomOpts)); } catch (e) { /* private window */ } };
+  const probeWeapon = E ? idFor('weapon', 'Abyssal whip') : null;
+  function defAfter(room, red) {
+    // the boss's Defence level after reductions (with its floor), read back from the engine
+    return room.phases.map((ph) => { try { return E.attackProfile({ equipment: { weapon: probeWeapon }, potions: [], prayers: [] }, ph.id, ph.version, team, ph.phase, red).def; } catch (e) { return null; } });
+  }
+  function renderRed() {
+    const t = $('#redTable'); if (!E) return;
+    t.innerHTML = `<thead><tr><th>Boss</th>${RED_KEYS.map(([, n]) => `<th>${n}</th>`).join('')}<th>Defence</th><th>Style</th></tr></thead><tbody></tbody>`;
+    const body = t.querySelector('tbody'); let active = 0;
+    for (const room of S.ROOMS) {
+      const o = roomOpts[room.key] || (roomOpts[room.key] = {});
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${esc(room.name)}</td>${RED_KEYS.map(([k, n, max]) => `<td><input type="number" min="0" max="${max}" value="${o[k] || 0}" data-k="${k}" aria-label="${esc(room.name)} ${n}"></td>`).join('')}
+        <td class="def"></td><td><select aria-label="${esc(room.name)} style">${[['auto', 'Best'], ['melee', 'Melee'], ['ranged', 'Ranged'], ['magic', 'Magic']].map(([v, n]) => `<option value="${v}" ${(o.style || 'auto') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></td>`;
+      const showDef = () => {
+        const base = defAfter(room, {});
+        const now = defAfter(room, o);
+        tr.querySelector('.def').textContent = base.map((b, i) => (b === now[i] || now[i] == null ? String(b) : `${b} → ${now[i]}`)).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+      };
+      tr.querySelectorAll('input').forEach((inp) => inp.onchange = () => { const k = inp.dataset.k, max = +inp.max; o[k] = Math.max(0, Math.min(max, Math.floor(+inp.value || 0))); inp.value = o[k]; saveRooms(); showDef(); summary(); });
+      tr.querySelector('select').onchange = (e) => { o.style = e.target.value; saveRooms(); summary(); };
+      showDef(); body.appendChild(tr);
+      if (RED_KEYS.some(([k]) => o[k]) || (o.style && o.style !== 'auto')) active++;
+    }
+    summary();
+    function summary() {
+      const n = S.ROOMS.filter((r) => { const o = roomOpts[r.key] || {}; return RED_KEYS.some(([k]) => o[k]) || (o.style && o.style !== 'auto'); }).length;
+      $('#redSummary').textContent = n ? `· set for ${n} boss${n > 1 ? 'es' : ''}` : '· none set';
+    }
+  }
+  $('#newSeed').onclick = () => { $('#seed').value = 1 + Math.floor(Math.random() * 999999); };
 
   // ---------- run ----------
   let worker = null;
@@ -418,7 +485,15 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     const chosen = sets.map((s, i) => ({ s, i })).filter((x) => runSets[x.i]);
     if (!chosen.length) { $('#runState').textContent = 'Pick at least one set.'; return; }
     const rooms = selectedRooms(); if (!rooms.length) { $('#runState').textContent = 'Include at least one room.'; return; }
+    if ($('#randSeed').checked) $('#seed').value = 1 + Math.floor(Math.random() * 999999);
+    const reductions = {}, styles = {};
+    for (const [k, o] of Object.entries(roomOpts)) {
+      const r = {}; for (const [rk] of RED_KEYS) if (o[rk]) r[rk] = o[rk];
+      if (Object.keys(r).length) reductions[k] = r;
+      if (o.style && o.style !== 'auto') styles[k] = o.style;
+    }
     const opts = {
+      reductions, styles,
       sets: chosen.map(({ s }) => ({ name: s.name, melee: withSkills(s.melee, s), ranged: withSkills(s.ranged, s), magic: withSkills(s.magic, s) })),
       setIndex: chosen.map((x) => x.i), rooms, team, runs: Math.max(100, Math.min(20000, +$('#runs').value || 2000)),
       seed: +$('#seed').value || 1, uptime: +$('#uptime').value / 100, useExtra: $('#useExtra').checked, logs: LOGS, extra: EXTRA,
@@ -490,7 +565,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       const cells = res.sets.map((s) => {
         const r = s.rooms[key];
         if (!r.ok) return '<td class="err">no weapon that can hit it</td>';
-        const ph = r.phases.map((p) => `${esc(p.label)}: ${p.loadout} (${esc(p.styleName)}), max ${p.maxHit}, ${p.dps.toFixed(1)} dps`).join('<br>');
+        const ph = r.phases.map((p) => `${esc(p.label)}: ${p.loadout} (${esc(p.styleName)}), max ${p.maxHit}, ${p.dps.toFixed(1)} dps${p.def != null ? `, boss def ${p.def}` : ''}`).join('<br>');
         return `<td><span class="t">${fmt(r.stats.median)}</span><span class="range">${fmt(r.stats.p10)}–${fmt(r.stats.p90)}</span><details><summary>Damage</summary><div class="phases">${ph}</div></details></td>`;
       }).join('');
       const logged = first.logged ? `<span class="t">${fmt(first.logged.median)}</span><span class="range">${first.logged.n} of your ${teamName} kills</span>` : `<span class="sub">no ${teamName} logs</span>`;
@@ -505,7 +580,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
   }
 
   function renderEmptyResults() {
-    $('#results').innerHTML = '<div class="empty">Press Run to simulate the raid with your sets. Example sets are loaded: the Obligator with a Twisted bow or Ascension crossbows, and a Scythe for comparison.</div>';
+    $('#results').innerHTML = '<div class="empty">Press Run to simulate the raid with your sets. Example sets are loaded: the Obligator with a Twisted bow or Ascension crossbows, and a Scythe for comparison. Add up to 5 sets on the Gear tab.</div>';
   }
 
   // ---------- how it works ----------
@@ -515,7 +590,9 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     $('#howText').innerHTML = `
       <h2>How it works</h2>
       <ol>
-        <li><strong>Damage.</strong> For every boss phase, each set's melee, ranged and magic loadouts are run through the OSRS DPS formulas (max hit, accuracy, every possible hit) against that boss's real stats. Each player uses whichever loadout does the most there; melee is skipped while the Archive Guardian is flying.</li>
+        <li><strong>Damage.</strong> For every boss phase, each set's melee, ranged and magic loadouts are run through the OSRS DPS formulas (max hit, accuracy, every possible hit) against that boss's real stats. Each player uses whichever loadout does the most there, unless you force a style for that boss; melee is skipped while the Archive Guardian is flying.</li>
+        <li><strong>Defence reduction.</strong> Ralos splats, Elder maul and DWH hits and BGS damage you enter for a boss lower its Defence before the fight, using the same rules as the DPS calculator: Ralos takes 1/8 of the boss's Magic level per splat, Elder maul 35% and DWH 30% of current Defence per hit. Bosses stop at their floor (60% of base for the Guardian, Bork, Ezekiel, Moia, Xarth and Ocellus; Ocellus phase 3 at 150). Magic attacks don't use Defence, so spells don't gain from it.</li>
+        <li><strong>Xarth and spells.</strong> Xarth takes 85% extra from water spells, so Water Surge hits much harder there. Grasp spells are mainly for freezing corpses; pick Magic for Xarth to see what casting them costs in kill time.</li>
         <li><strong>Boss HP.</strong> Taken from your logs at each team size (Bork 1,650 duo, 2,390 trio, 3,780 five-man, and so on). Where you have no logs at a size, it's scaled by about 44% of the duo HP per extra player, which is what your logs show.</li>
         <li><strong>Downtime.</strong> Each simulated kill copies the gaps from one of your real kills of that room (phase changes, untargetable moments, finales), placed at the same point in the boss's HP. Lead-in and wrap-up time come from the same kill.</li>
         <li><strong>Thrall and mechanic damage.</strong> Your logs show damage that isn't from normal hits, mostly your thrall and Ocellus' mechanics. With the box ticked, that's added per player at the rate you actually saw.</li>
@@ -524,7 +601,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       <h3>Your logs in this sim</h3><p>${counts}</p>
       <h3>Not modelled yet</h3>
       <ul>
-        <li>Special attacks, and different gear for each teammate (everyone uses the same set).</li>
+        <li>Special attack damage itself (only the defence reduction), and different gear for each teammate (everyone uses the same set).</li>
         <li>The Dagon'hai trio, since there are no completed kills of it in your logs.</li>
         <li>Solo Bork, Moia and Ocellus HP, and team Ezekiel and Dreadnoth HP, are estimates.</li>
       </ul>
@@ -549,7 +626,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     $('#engineState').textContent = `${E.items.length.toLocaleString()} items · ${kills} logged kills`;
     $('#runBtn').disabled = false; renderHow();
   }).catch(() => { $('#engineState').innerHTML = '<span class="err">Couldn\'t load the log data. Reload the page.</span>'; });
-  renderSetTabs(); renderEditor(); renderPath(); renderChips(); renderEmptyResults(); route();
+  renderSetTabs(); renderEditor(); renderPath(); renderChips(); renderRed(); renderEmptyResults(); route();
 })();
 </script>
 
