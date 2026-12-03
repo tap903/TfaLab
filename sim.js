@@ -1,16 +1,22 @@
 // TFA simulator core: rooms, HP by team size, log-based downtime, Monte Carlo kills.
 (function (G) {
   const T = 0.6;
+  // share of Bork's damage dealt while he's stunned by a heavy cannonball (every melee hit lands)
+  const BORK_STUN = 0.3;
   const ROOMS = [
-    { key: 'ag', name: 'Archive Guardian', log: 'Archive Guardian', slot: 1, transition: 0,
+    { key: 'ag', name: 'Archive Guardian', log: 'Archive Guardian', slot: 1, transition: 0, kind: 'ag',
+      // flying: takes a fixed chunk of damage, ranged/magic only; grounded: a timed window, anything hits
       phases: [
-        { label: 'Grounded', id: 16659, version: 'Grounded', share: 1 / 3 },
-        { label: 'Flying', id: 16659, version: 'Flying', share: 1 / 6, noMelee: true },
-        { label: 'Grounded', id: 16659, version: 'Grounded', share: 1 / 3 },
-        { label: 'Flying', id: 16659, version: 'Flying', share: 1 / 6, noMelee: true }] },
-    { key: 'bork', name: 'Bork', log: 'Bork', slot: 2, transition: 12, baseHp: 1500,
-      phases: ['Smork HP 100% - 75%', 'Smork HP 75% - 50%', 'Smork HP 50% - 25%', 'Smork HP 25% - 0%']
-        .map((p) => ({ label: p, id: 16640, version: '', share: 0.25, phase: p })) },
+        { label: 'Flying', id: 16659, version: 'Flying', noMelee: true },
+        { label: 'Grounded', id: 16659, version: 'Grounded' }] },
+    { key: 'bork', name: 'Bork + Smorks', log: 'Bork', slot: 2, transition: 12, baseHp: 2100,
+      // Bork 1,500 and the Smorks 600 base HP; teams keep damage even, and each 25% off the Smorks gives Bork more armour
+      phases: [0, 1, 2, 3].flatMap((q) => {
+        const p = ['Smork HP 100% - 75%', 'Smork HP 75% - 50%', 'Smork HP 50% - 25%', 'Smork HP 25% - 0%'][q];
+        return [{ label: 'Bork (' + p.replace('Smork HP ', 'Smorks ') + ')', id: 16640, version: '', share: 1500 / 2100 / 4 * (1 - BORK_STUN), phase: p, target: 'bork' },
+          { label: 'Bork stunned', id: 16640, version: '', share: 1500 / 2100 / 4 * BORK_STUN, phase: 'Stunned', target: 'bork' },
+          { label: 'Smorks', id: 16641, version: '', share: 600 / 2100 / 4, target: 'smorks' }];
+      }) },
     { key: 'ezekiel', name: 'Ezekiel', log: 'Ezekiel', slot: 2, transition: 20,
       phases: [{ label: 'Ezekiel', id: 16652, version: '', share: 1 }] },
     { key: 'moia', name: 'Moia', log: 'Moia', slot: 3, transition: 21,
@@ -26,6 +32,13 @@
         { label: 'Phase 3', id: 16677, version: 'Phase 3', share: 2625 / 8750, phase: 'Phase 3' },
         { label: 'Phase 4', id: 16677, version: 'Phase 3', share: 2625 / 8750, phase: 'Phase 4 Standard' }] },
   ];
+
+  // Archive Guardian, from my logs: damage to force each landing, and grounded window lengths (ticks)
+  const AG = {
+    fly: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
+    firstDown: 35,
+    laterDown: { 1: [41, 47, 58], 2: [14, 14, 15, 17, 17, 20, 23, 27], 3: [14, 14, 15, 17, 17, 17, 19, 22], 4: [14, 15, 16, 17, 18, 20], 5: [14, 14, 15, 16, 17] },
+  };
 
   // Extra boss HP per player beyond two, as a share of the duo HP (seen in the logs: 0.43-0.49)
   const PER_PLAYER = 0.44;
@@ -70,38 +83,65 @@
 
   function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; }
 
-  /** profiles[player][phase] = {cum: Float64Array, vals: number[], speed} ; thrall dmg per tick per player */
-  function simulateRoom(room, hp, profiles, tmpl, R, thrall, uptime) {
-    const slack = uptime && uptime < 1 ? 1 / uptime - 1 : 0;
+  /**
+   * A phase profile: {opts: [{cum, vals, speed, w}], spec: {cum, vals, speed, cost} | null}.
+   * Each attack picks a loadout by its share (the weapon mix); a spec is used whenever the player has the energy.
+   */
+  function attack(p, R, st, i, t) {
+    let o;
+    if (p.spec && st.energy[i] >= p.spec.cost) { o = p.spec; st.energy[i] -= p.spec.cost; st.specs++; }
+    else { const r = R(); let a = 0; o = p.opts[p.opts.length - 1]; for (const x of p.opts) { a += x.w; if (r < a) { o = x; break; } } }
+    const r = R(); let k = 0; while (k < o.cum.length - 1 && r > o.cum[k]) k++;
+    st.debt[i] += o.speed * st.slack; const late = Math.floor(st.debt[i]); st.debt[i] -= late;
+    st.next[i] = t + o.speed + late;
+    return o.vals[k];
+  }
+  function newState(n, R, t, uptime, spec) {
+    return { next: Array.from({ length: n }, () => t + Math.floor(R() * 4)), debt: new Array(n).fill(0), slack: uptime && uptime < 1 ? 1 / uptime - 1 : 0,
+      energy: new Array(n).fill(spec ? spec.start : 0), regen: spec ? spec.regen : 0, specs: 0 };
+  }
+  function tick(st) { if (st.regen) for (let i = 0; i < st.energy.length; i++) st.energy[i] = Math.min(100, st.energy[i] + st.regen); }
+
+  /** One kill: profiles[phase], same for every player; thrall = damage per tick per player. */
+  function simulateRoom(room, hp, profiles, tmpl, R, thrall, uptime, n, spec) {
     let t = tmpl ? tmpl.lead : 6;
     const gaps = tmpl ? tmpl.gaps : [];
     let gi = 0; let dmg = 0;
-    const n = profiles.length;
-    const next = profiles.map((p) => t + Math.floor(R() * (p[0] ? p[0].speed : 5)));
-    const debt = profiles.map(() => 0);
+    const st = newState(n, R, t, uptime, spec);
     const bounds = []; let acc = 0;
     for (const ph of room.phases) { acc += ph.share; bounds.push(acc * hp); }
     let guard = 0;
     while (dmg < hp && guard++ < 100000) {
       if (gi < gaps.length && dmg >= gaps[gi][0] * hp) {
         t += gaps[gi][1];
-        for (let i = 0; i < n; i++) next[i] = Math.max(next[i], t + Math.floor(R() * 2));
+        for (let i = 0; i < n; i++) st.next[i] = Math.max(st.next[i], t + Math.floor(R() * 2));
         gi++; continue;
       }
       let pi = 0; while (pi < bounds.length - 1 && dmg >= bounds[pi]) pi++;
-      for (let i = 0; i < n; i++) {
-        const p = profiles[i][pi];
-        if (!p || next[i] > t) continue;
-        const r = R(); let k = 0; while (k < p.cum.length - 1 && r > p.cum[k]) k++;
-        dmg += p.vals[k];
-        // lost time (moving, eating, switching): spread as whole ticks over the attacks
-        debt[i] += p.speed * slack; const late = Math.floor(debt[i]); debt[i] -= late;
-        next[i] = t + p.speed + late;
-      }
+      const p = profiles[pi];
+      for (let i = 0; i < n; i++) if (p && st.next[i] <= t) dmg += attack(p, R, st, i, t);
       if (thrall) dmg += thrall * n;
-      t++;
+      tick(st); t++;
     }
-    return (t + (tmpl ? tmpl.tail : 6)) * T;
+    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs };
+  }
+
+  /** Archive Guardian: flying until a chunk of damage lands, then grounded for a set time, repeat. Returns the grounded window it died in. */
+  function simulateAG(hp, profiles, tmpl, R, thrall, uptime, n, spec) {
+    let t = tmpl ? tmpl.lead : 6; let dmg = 0; let downs = 0;
+    const st = newState(n, R, t, uptime, spec);
+    const chunk = AG.fly[Math.min(5, Math.max(1, n))];
+    const later = AG.laterDown[Math.min(5, Math.max(1, n))];
+    let flying = true, need = chunk, until = 0, guard = 0;
+    while (dmg < hp && guard++ < 100000) {
+      if (flying && need <= 0) { flying = false; downs++; until = t + (downs === 1 ? AG.firstDown : later[Math.floor(R() * later.length)]); }
+      else if (!flying && t >= until) { flying = true; need = chunk; }
+      const p = profiles[flying ? 0 : 1];
+      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); dmg += d; if (flying) need -= d; }
+      if (thrall) { dmg += thrall * n; if (flying) need -= thrall * n; }
+      tick(st); t++;
+    }
+    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, endedFlying: flying };
   }
 
   function stats(a) {
@@ -109,49 +149,78 @@
     return { mean: s.reduce((x, y) => x + y, 0) / s.length, median: q(0.5), p10: q(0.1), p90: q(0.9), min: s[0], max: s[s.length - 1], all: s };
   }
 
-  G.TFASim = { ROOMS, hpFor, extraFor, templatesFor, simulateRoom, rng, stats, median, PER_PLAYER };
+  G.TFASim = { ROOMS, AG, hpFor, extraFor, templatesFor, simulateRoom, simulateAG, rng, stats, median, PER_PLAYER };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // ---- Batch runner (used by the page's worker and by tests) ----
 (function (G) {
   const S = G.TFASim;
-  const STYLES = ['melee', 'ranged', 'magic'];
-
-  /** For each phase, the loadout of the set that does the most damage there (melee can't reach a flying Guardian). */
-  function profilesFor(E, set, room, n, opts) {
-    const red = (opts && opts.reductions && opts.reductions[room.key]) || null;
-    const force = (opts && opts.styles && opts.styles[room.key]) || 'auto';
-    return room.phases.map((ph) => {
-      let best = null;
-      // a forced style is used wherever it can hit; elsewhere (e.g. melee on a flying Guardian) fall back to the best
-      const forced = force !== 'auto' && !(ph.noMelee && force === 'melee') && set[force] && set[force].equipment && set[force].equipment.weapon;
-      for (const style of (forced ? [force] : STYLES)) {
-        const l = set[style];
-        if (!l || !l.equipment || !l.equipment.weapon) continue;
-        if (ph.noMelee && style === 'melee') continue;
-        let r;
-        try { r = E.attackProfile(l, ph.id, ph.version, n, ph.phase, red || undefined); } catch (e) { (profilesFor.errors = profilesFor.errors || []).push(style + ': ' + (e && e.message)); continue; }
-        if (r.dps > 0 && (!best || r.dps > best.dps)) best = Object.assign(r, { loadout: style });
-      }
-      if (!best) return null;
-      let c = 0;
-      return { cum: best.hits.map((h) => (c += h[1]) / 1), vals: best.hits.map((h) => h[0]), speed: best.speed,
-        dps: best.dps, maxHit: best.maxHit, accuracy: best.accuracy, def: best.def, loadout: best.loadout, styleName: best.styleName, label: ph.label };
-    });
+  const KEYS = ['melee', 'ranged', 'ranged2', 'magic'];
+  const has = (l) => l && l.equipment && l.equipment.weapon;
+  const err = (m) => { (profilesFor.errors = profilesFor.errors || []).push(m); };
+  function prof(E, l, ph, n, red, spec) {
+    try {
+      const r = E.attackProfile(l, ph.id, ph.version, n, ph.phase, red || undefined, !!spec);
+      if (!(r.dps > 0)) return null;
+      let c = 0; return Object.assign(r, { cum: r.hits.map((h) => (c += h[1])), vals: r.hits.map((h) => h[0]) });
+    } catch (e) { err(e && e.message); return null; }
   }
-
-  function simulateUptime(room, hp, profiles, tmpl, R, extra, uptime) {
-    return S.simulateRoom(room, hp, profiles, tmpl, R, extra, uptime);
+  /** Spec loadout: the chosen loadout's gear with the spec weapon (and ammo) swapped in. */
+  function specLoadout(set, sp) {
+    if (!sp || !sp.weapon) return null;
+    const base = set[sp.from] || { equipment: {}, potions: [], prayers: [] };
+    const equipment = Object.assign({}, base.equipment, { weapon: sp.weapon });
+    if (sp.ammo != null) equipment.ammo = sp.ammo;
+    return Object.assign({}, base, { equipment, styleIndex: sp.styleIndex || 0, spellName: null, skills: set.skills || base.skills });
   }
 
   /**
-   * opts: {sets: [{name, melee, ranged, magic}], rooms: [keys], team, runs, seed, useExtra, uptime, logs, extra}
-   * progress(fraction) is called now and then.
+   * For each phase: the loadouts used and how often. mode: 'auto' (best DPS), 'mine' / 'blert' (weapon mix), or one loadout.
+   */
+  function profilesFor(E, set, room, n, opts) {
+    const o = opts || {};
+    const specKey = (o.specs || {})[room.key];
+    const sl = specKey ? specLoadout(set, set[specKey]) : null;
+    return room.phases.map((ph) => {
+      const target = ph.target || room.key;
+      const red = (o.reductions || {})[target] || null;
+      const mode = (o.styles || {})[target] || (o.styles || {})[room.key] || 'auto';
+      const avail = {};
+      for (const k of KEYS) { if (!has(set[k]) || (ph.noMelee && k === 'melee')) continue; const p = prof(E, set[k], ph, n, red); if (p) avail[k] = p; }
+      const keys = Object.keys(avail);
+      if (!keys.length) return null;
+      let w = {};
+      const best = keys.reduce((a, k) => (avail[k].dps > avail[a].dps ? k : a), keys[0]);
+      if (mode === 'mine' || mode === 'blert') {
+        const mix = ((mode === 'mine' ? o.myMix : o.blertMix) || {})[room.key] || {};
+        for (const [k, v] of Object.entries(mix)) {
+          let to = k;
+          if (!avail[to] && k === 'ranged2') to = 'ranged';
+          if (!avail[to] && k === 'ranged') to = 'ranged2';
+          if (!avail[to]) continue;
+          w[to] = (w[to] || 0) + v;
+        }
+        if (!Object.keys(w).length) w = { [best]: 1 };
+      } else if (mode !== 'auto' && avail[mode]) w = { [mode]: 1 };
+      else w = { [best]: 1 };
+      const tot = Object.values(w).reduce((a, b) => a + b, 0);
+      const list = Object.entries(w).map(([k, v]) => Object.assign({}, avail[k], { w: v / tot, loadout: k })).sort((a, b) => b.w - a.w);
+      let spec = null;
+      if (sl) { const p = prof(E, sl, ph, n, red, true); if (p && p.specCost) spec = Object.assign(p, { cost: p.specCost, loadout: specKey }); }
+      // average damage per tick when not speccing, for the results table
+      const dps = list.reduce((a, x) => a + x.w * x.expected, 0) / list.reduce((a, x) => a + x.w * x.speed, 0) / 0.6;
+      return { opts: list, spec, dps, def: list[0].def, label: ph.label };
+    });
+  }
+
+  /**
+   * opts: {sets, rooms, team, runs, seed, useExtra, uptime, logs, extra, reductions, styles, specs, myMix, blertMix, spec: {start, regen}}
    */
   function runAll(E, opts, progress) {
     const rooms = S.ROOMS.filter((r) => opts.rooms.includes(r.key));
     const out = { sets: [], rooms: rooms.map((r) => r.key) };
     const totalWork = opts.sets.length * rooms.length * opts.runs; let done = 0;
+    const specCfg = { start: opts.specStart != null ? opts.specStart : 100, regen: opts.lightbearer ? 0.4 : 0.2 };
     opts.sets.forEach((set, si) => {
       const R = S.rng((opts.seed || 1) * 7919 + si * 104729);
       const res = { name: set.name, rooms: {}, raid: [] };
@@ -163,22 +232,30 @@
         const prof = profilesFor(E, set, room, n, opts);
         const ok = prof.every((p) => p);
         const extra = opts.useExtra ? S.extraFor(room, n, opts.extra) : 0;
-        const times = [];
+        const times = []; const downs = {}; let specs = 0;
         if (ok) {
           for (let i = 0; i < opts.runs; i++) {
             const tmpl = tm.list.length ? tm.list[Math.floor(R() * tm.list.length)] : null;
-            // each player has their own copy of the set's profiles
-            const t = simulateUptime(room, hpInfo.hp, Array.from({ length: n }, () => prof), tmpl, R, extra, opts.uptime);
-            times.push(t);
+            const r = room.kind === 'ag'
+              ? S.simulateAG(hpInfo.hp, prof, tmpl, R, extra, opts.uptime, n, specCfg)
+              : S.simulateRoom(room, hpInfo.hp, prof, tmpl, R, extra, opts.uptime, n, specCfg);
+            times.push(r.time); specs += r.specs;
+            if (r.downs != null) downs[r.downs] = (downs[r.downs] || 0) + 1;
             done++; if (done % 200 === 0 && progress) progress(done / totalWork);
           }
         } else { done += opts.runs; }
         const logged = (opts.logs[room.log] || {})[n];
+        const bl = opts.blertRooms && opts.blertRooms[room.key] && opts.blertRooms[room.key][n];
         res.rooms[room.key] = {
           ok, hp: hpInfo.hp, hpSeen: hpInfo.seen, templateFrom: tm.from, templates: tm.list.length, extra,
-          phases: prof.map((p, i) => p && { label: room.phases[i].label, loadout: p.loadout, styleName: p.styleName, def: p.def, dps: p.dps, maxHit: p.maxHit, accuracy: p.accuracy, speed: p.speed }),
+          phases: prof.map((p) => p && { label: p.label, dps: p.dps, def: p.def,
+            uses: p.opts.map((x) => ({ loadout: x.loadout, w: x.w, styleName: x.styleName, maxHit: x.maxHit, dps: x.dps })),
+            spec: p.spec && { loadout: p.spec.loadout, maxHit: p.spec.maxHit, cost: p.spec.cost, expected: p.spec.expected } }),
           stats: ok ? S.stats(times) : null,
+          specsPerPlayer: ok ? specs / opts.runs / n : 0,
+          downs: room.kind === 'ag' && ok ? Object.fromEntries(Object.entries(downs).map(([k, v]) => [k, v / opts.runs])) : null,
           logged: logged ? { n: logged.length, median: S.median(logged.map((x) => x.dur)) } : null,
+          blert: bl || null,
         };
         perRoomTimes.push(ok ? times : null);
       }

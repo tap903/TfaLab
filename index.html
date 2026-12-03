@@ -164,9 +164,11 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
           <label class="inline sub" for="randSeed"><input id="randSeed" type="checkbox"> Random seed every run</label></div>
         <label class="field" for="uptime"><span>Attack uptime: <b id="uptimeVal">90%</b> of possible attacks</span><input id="uptime" type="range" min="60" max="100" value="90"></label>
         <label class="inline field" for="useExtra" style="align-self:end"><input id="useExtra" type="checkbox" checked> Add thrall and mechanic damage seen in my logs</label>
+        <div class="field"><label for="specStart">Spec energy at the start of each room</label><input id="specStart" type="number" min="0" max="100" step="5" value="100">
+          <label class="inline sub" for="lightbearer"><input id="lightbearer" type="checkbox"> Lightbearer (spec regenerates twice as fast)</label></div>
       </div>
-      <details id="redBox" style="margin-top:16px"><summary><strong>Defence reduction and style per boss</strong> <span class="sub" id="redSummary"></span></summary>
-        <p class="sub" style="margin:8px 0 0">Enter the special attacks that land on each boss (Ralos: each splat that hits; Elder maul, DWH: hits that land; BGS: total damage). They're applied before the fight starts, with each boss's defence floor. Style lets you force a loadout for that room, e.g. Magic on Xarth for grasp or surge.</p>
+      <details id="redBox" style="margin-top:16px"><summary><strong>Weapons, specs and defence reduction per boss</strong> <span class="sub" id="redSummary"></span></summary>
+        <p class="sub" style="margin:8px 0 0">Enter the special attacks that land on each boss (Ralos: each splat that hits; Elder maul, DWH: hits that land; BGS: total damage). They're applied before the fight starts, with each boss's defence floor. Weapons: "My mix" switches loadouts in the same proportions as your own logs (e.g. Ascension and bow at the Guardian), "Blert mix" uses what teams on blert.io use, "Best DPS" picks the strongest loadout for each phase, or force one. Spec: which spec weapon (Gear tab) players use in that room whenever they have the energy.</p>
         <div class="redwrap"><table class="red" id="redTable"></table></div>
       </details>
       <div class="row" style="margin-top:16px">
@@ -191,14 +193,17 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
 (() => {
   const E = window.TFAEngine, S = window.TFASim;
   const SLOTS = ['weapon', 'ammo', 'head', 'cape', 'neck', 'body', 'shield', 'legs', 'hands', 'feet', 'ring'];
-  const STYLES = [['melee', 'Melee'], ['ranged', 'Ranged'], ['magic', 'Magic']];
+  const STYLES = [['melee', 'Melee'], ['ranged', 'Ranged'], ['ranged2', 'Ranged 2'], ['magic', 'Magic']];
+  const SPECS = [['spec1', 'Spec weapon 1'], ['spec2', 'Spec weapon 2']];
+  const combatOf = (style) => (style === 'ranged2' ? 'ranged' : style);
+  const LOADOUT_NAMES = { melee: 'melee', ranged: 'ranged', ranged2: 'ranged 2', magic: 'magic', spec1: 'spec 1', spec2: 'spec 2' };
   const SET_COLORS = ['var(--set-a)', 'var(--set-b)', 'var(--set-c)', 'var(--set-d)', 'var(--set-e)'];
   const L = 'ABCDE', MAX_SETS = 5;
   const SKILLS = [['atk', 'Attack'], ['str', 'Strength'], ['def', 'Defence'], ['ranged', 'Ranged'], ['magic', 'Magic'], ['prayer', 'Prayer'], ['hp', 'Hitpoints']];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = (s) => { if (!isFinite(s)) return '–'; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  let LOGS = null, EXTRA = null;
+  let LOGS = null, EXTRA = null, MIX = {}, BLERT = null;
 
   // ---------- items ----------
   const byId = new Map(); const byLabel = {}; const labelOf = new Map(); const bySlot = {};
@@ -287,10 +292,12 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     const magic = () => loadout('magic', { weapon: 'Kodai wand', shield: "Elidinis' ward (f)", head: 'Ancestral hat', body: 'Ancestral robe top', legs: 'Ancestral robe bottom', neck: 'Occult necklace', cape: 'Imbued saradomin cape', hands: 'Confliction gauntlets', feet: 'Avernic treads (max)', ring: 'Magus ring' },
       { potions: [potionId('Saturated heart')], prayers: [prayerId('Augury')], styleIndex: Math.max(0, E.stylesFor(idFor('weapon', 'Kodai wand')).findIndex((x) => x.name === 'Spell')), spellName: 'Undead Grasp' });
     const skills = () => ({ atk: 99, str: 99, def: 99, ranged: 99, magic: 99, prayer: 99, hp: 99 });
+    const specs = () => ({ spec1: { weapon: idFor('weapon', 'Zaryte crossbow'), ammo: idFor('ammo', 'Ruby dragon bolts (e)'), from: 'ranged', styleIndex: 1 },
+      spec2: { weapon: idFor('weapon', 'Crimson kisten'), ammo: null, from: 'melee', styleIndex: 0 } });
     return [
-      { name: 'Obligator + bow', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), magic: magic() },
-      { name: 'Obligator + Ascension', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Ascension crossbows', 'Ascension bolts'), magic: magic() },
-      { name: 'Scythe + bow', skills: skills(), melee: melee('Scythe of Vitur', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), magic: magic() },
+      Object.assign({ name: 'Obligator + bow/Ascension', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), ranged2: ranged('Ascension crossbows', 'Ascension bolts'), magic: magic() }, specs()),
+      Object.assign({ name: 'Obligator + Ascension', skills: skills(), melee: melee('Obligator', 1), ranged: ranged('Ascension crossbows', 'Ascension bolts'), ranged2: null, magic: magic() }, specs()),
+      Object.assign({ name: 'Scythe + bow', skills: skills(), melee: melee('Scythe of Vitur', 1), ranged: ranged('Twisted bow', 'Seeking dragon arrow'), ranged2: null, magic: magic() }, specs()),
     ];
   }
   const exampleFor = (i) => { const d = defaultSets(); return JSON.parse(JSON.stringify(d[i] || Object.assign({}, d[0], { name: 'Set ' + L[i] }))); };
@@ -359,6 +366,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     const rm = $('#removeSet'); if (rm) rm.onclick = () => { sets.splice(activeSet, 1); runSets.splice(activeSet, 1); activeSet = Math.max(0, activeSet - 1); save(); renderSetTabs(); renderEditor(); renderChips(); };
     const box = $('#loadouts');
     for (const [style, title] of STYLES) box.appendChild(loadoutCard(set, style, title));
+    for (const [key, title] of SPECS) box.appendChild(specCard(set, key, title));
   }
 
   function loadoutCard(set, style, title) {
@@ -367,9 +375,9 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     const p = `${activeSet}-${style}`;
     const styles = E.stylesFor(l.equipment.weapon ?? null);
     const pots = E.potions.map((x) => `<option value="${x.id}" ${l.potions[0] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-    const prs = E.prayers.filter((x) => !x.combat || x.combat === style).map((x) => `<option value="${x.id}" ${l.prayers[0] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    const prs = E.prayers.filter((x) => !x.combat || x.combat === combatOf(style)).map((x) => `<option value="${x.id}" ${l.prayers[0] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     const spells = style === 'magic' ? E.spellList.map((s) => `<option ${l.spellName === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '';
-    card.innerHTML = `<header><h2>${title}</h2><button class="chip" id="clr-${p}">Clear</button></header>
+    card.innerHTML = `<header><h2>${title}</h2><button class="chip" id="clr-${p}">Clear</button></header>${style === 'ranged2' ? '<p class="sub" style="margin:0 0 8px">A second ranged weapon, e.g. Ascension crossbows next to a bow. Rooms set to a weapon mix switch between them.</p>' : ''}
       <div class="slots">${SLOTS.map((s) => `<label for="sl-${p}-${s}">${s}</label><div class="combo"><input id="sl-${p}-${s}" placeholder="none: type to search" value="${esc(l.equipment[s] != null && labelOf.has(l.equipment[s]) ? labelOf.get(l.equipment[s]) : '')}"></div>`).join('')}</div>
       <div class="opts">
         <label for="st-${p}">Style</label><select id="st-${p}">${styles.map((s, i) => `<option value="${i}" ${i === (l.styleIndex || 0) ? 'selected' : ''}>${esc(s.name)} (${esc(s.type || '')})</option>`).join('')}</select>
@@ -396,6 +404,47 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     card.querySelector(`#clr-${p}`).onclick = () => { set[style] = emptyLoadout(); save(); renderEditor(); };
     function refreshDps() { card.querySelector('.dps').innerHTML = dpsTable(set, style); }
     function refreshCard() { const n = loadoutCard(set, style, title); card.replaceWith(n); }
+    return card;
+  }
+
+  function specTable(set, key) {
+    const sp = set[key]; if (!sp || !sp.weapon) return '';
+    let rows = ''; const seen = new Set();
+    for (const room of S.ROOMS) for (const ph of room.phases) {
+      const k = ph.id + '|' + ph.version + '|' + (ph.phase || ''); if (seen.has(k)) continue; seen.add(k);
+      const base = set[sp.from] || { equipment: {}, potions: [], prayers: [] };
+      const l = Object.assign({}, base, { equipment: Object.assign({}, base.equipment, { weapon: sp.weapon }, sp.ammo != null ? { ammo: sp.ammo } : {}), styleIndex: sp.styleIndex || 0, spellName: null, skills: set.skills });
+      let cell;
+      try { const r = E.attackProfile(l, ph.id, ph.version, 1, ph.phase, undefined, true); cell = `<td>${r.maxHit}</td><td>${(r.accuracy * 100).toFixed(1)}%</td><td>${r.expected.toFixed(1)}</td>`; }
+      catch (e) { cell = '<td colspan="3" class="sub">–</td>'; }
+      rows += `<tr><td>${esc(room.phases.length > 1 ? ph.label : room.name)}</td>${cell}</tr>`;
+    }
+    return `<details><summary>Spec max hit, accuracy and average damage against each boss</summary><table class="mini"><thead><tr><th>Boss</th><th>Max</th><th>Acc</th><th>Avg</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+  }
+  function specCard(set, key, title) {
+    const sp = set[key] || { weapon: null, ammo: null, from: 'melee', styleIndex: 0 };
+    const card = document.createElement('div'); card.className = 'loadout';
+    const p = `${activeSet}-${key}`;
+    const styles = E.stylesFor(sp.weapon ?? null);
+    const name = sp.weapon != null && byId.get(sp.weapon) ? byId.get(sp.weapon).name : null;
+    const cost = name ? E.specCosts[name] : null;
+    card.innerHTML = `<header><h2>${title}</h2><button class="chip" id="clr-${p}">Clear</button></header>
+      <div class="slots">
+        <label for="sl-${p}-weapon">weapon</label><div class="combo"><input id="sl-${p}-weapon" placeholder="none: type to search" value="${esc(sp.weapon != null && labelOf.has(sp.weapon) ? labelOf.get(sp.weapon) : '')}"></div>
+        <label for="sl-${p}-ammo">ammo</label><div class="combo"><input id="sl-${p}-ammo" placeholder="keep the loadout's ammo" value="${esc(sp.ammo != null && labelOf.has(sp.ammo) ? labelOf.get(sp.ammo) : '')}"></div>
+      </div>
+      <div class="opts">
+        <label for="fr-${p}">Gear from</label><select id="fr-${p}">${STYLES.map(([k, n]) => `<option value="${k}" ${sp.from === k ? 'selected' : ''}>${n} loadout</option>`).join('')}</select>
+        <label for="st-${p}">Style</label><select id="st-${p}">${styles.map((s, i) => `<option value="${i}" ${i === (sp.styleIndex || 0) ? 'selected' : ''}>${esc(s.name)} (${esc(s.type || '')})</option>`).join('')}</select>
+      </div>
+      <p class="sub" style="margin:8px 0 0">${name ? (cost ? `Costs ${cost}% energy. Used whenever a player has the energy, in rooms set to this spec on the Simulate tab.` : `<span class="err">${esc(name)} has no special attack in the DPS calculator.</span>`) : 'Pick a weapon with a special attack, e.g. Zaryte crossbow or Crimson kisten.'}</p>
+      <div class="dps">${specTable(set, key)}</div>`;
+    const commit = () => { set[key] = sp; save(); };
+    itemCombo(card.querySelector(`#sl-${p}-weapon`), 'weapon', (id) => { sp.weapon = id; sp.styleIndex = 0; commit(); card.replaceWith(specCard(set, key, title)); });
+    itemCombo(card.querySelector(`#sl-${p}-ammo`), 'ammo', (id) => { sp.ammo = id; commit(); card.querySelector('.dps').innerHTML = specTable(set, key); });
+    card.querySelector(`#fr-${p}`).onchange = (e) => { sp.from = e.target.value; commit(); card.querySelector('.dps').innerHTML = specTable(set, key); };
+    card.querySelector(`#st-${p}`).onchange = (e) => { sp.styleIndex = +e.target.value; commit(); card.querySelector('.dps').innerHTML = specTable(set, key); };
+    card.querySelector(`#clr-${p}`).onclick = () => { set[key] = null; save(); card.replaceWith(specCard(set, key, title)); };
     return card;
   }
 
@@ -448,29 +497,45 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     // the boss's Defence level after reductions (with its floor), read back from the engine
     return room.phases.map((ph) => { try { return E.attackProfile({ equipment: { weapon: probeWeapon }, potions: [], prayers: [] }, ph.id, ph.version, team, ph.phase, red).def; } catch (e) { return null; } });
   }
+  const TARGETS = () => S.ROOMS.flatMap((room) => room.key === 'bork'
+    ? [{ key: 'bork', name: 'Bork', room, phases: room.phases.filter((p) => p.target === 'bork'), spec: true }, { key: 'smorks', name: 'The Smorks', room, phases: room.phases.filter((p) => p.target === 'smorks'), spec: false }]
+    : [{ key: room.key, name: room.name, room, phases: room.phases, spec: true }]);
+  const WEAPON_MODES = [['mine', 'My mix'], ['blert', 'Blert mix'], ['auto', 'Best DPS'], ['melee', 'Melee'], ['ranged', 'Ranged'], ['ranged2', 'Ranged 2'], ['magic', 'Magic']];
+  // defaults: my own mix where my logs have it; ZCB specs where I use them
+  const defaultStyle = (key) => (key === 'smorks' ? 'auto' : MIX[key] ? 'mine' : 'auto');
+  const defaultSpec = (key) => (MIX[key] && MIX[key].zcbSpecsPerKill >= 0.5 ? 'spec1' : '');
+  function defAfter(target, red) {
+    // the boss's Defence level after reductions (with its floor), read back from the engine
+    return target.phases.map((ph) => { try { return E.attackProfile({ equipment: { weapon: probeWeapon }, potions: [], prayers: [] }, ph.id, ph.version, team, ph.phase, red).def; } catch (e) { return null; } });
+  }
   function renderRed() {
     const t = $('#redTable'); if (!E) return;
-    t.innerHTML = `<thead><tr><th>Boss</th>${RED_KEYS.map(([, n]) => `<th>${n}</th>`).join('')}<th>Defence</th><th>Style</th></tr></thead><tbody></tbody>`;
-    const body = t.querySelector('tbody'); let active = 0;
-    for (const room of S.ROOMS) {
-      const o = roomOpts[room.key] || (roomOpts[room.key] = {});
+    t.innerHTML = `<thead><tr><th>Boss</th><th>Weapons</th><th>Spec</th>${RED_KEYS.map(([, n]) => `<th>${n}</th>`).join('')}<th>Defence</th></tr></thead><tbody></tbody>`;
+    const body = t.querySelector('tbody');
+    for (const tg of TARGETS()) {
+      const o = roomOpts[tg.key] || (roomOpts[tg.key] = {});
+      if (!o.style) o.style = defaultStyle(tg.key);
+      if (o.spec == null && tg.spec) o.spec = defaultSpec(tg.key);
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${esc(room.name)}</td>${RED_KEYS.map(([k, n, max]) => `<td><input type="number" min="0" max="${max}" value="${o[k] || 0}" data-k="${k}" aria-label="${esc(room.name)} ${n}"></td>`).join('')}
-        <td class="def"></td><td><select aria-label="${esc(room.name)} style">${[['auto', 'Best'], ['melee', 'Melee'], ['ranged', 'Ranged'], ['magic', 'Magic']].map(([v, n]) => `<option value="${v}" ${(o.style || 'auto') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></td>`;
+      const mixNote = tg.key !== 'smorks' && MIX[tg.key] ? `My logs: ${Object.entries(MIX[tg.key].mix).map(([k, v]) => `${LOADOUT_NAMES[k]} ${Math.round(v * 100)}%`).join(', ')}` : '';
+      tr.innerHTML = `<td>${esc(tg.name)}</td>
+        <td><select data-s="style" aria-label="${esc(tg.name)} weapons" title="${esc(mixNote)}">${WEAPON_MODES.map(([v, n]) => `<option value="${v}" ${o.style === v ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+        <td>${tg.spec ? `<select data-s="spec" aria-label="${esc(tg.name)} spec">${[['', 'None'], ['spec1', 'Spec 1'], ['spec2', 'Spec 2']].map(([v, n]) => `<option value="${v}" ${(o.spec || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>` : '<span class="sub">with Bork</span>'}</td>
+        ${RED_KEYS.map(([k, n, max]) => `<td><input type="number" min="0" max="${max}" value="${o[k] || 0}" data-k="${k}" aria-label="${esc(tg.name)} ${n}"></td>`).join('')}
+        <td class="def"></td>`;
       const showDef = () => {
-        const base = defAfter(room, {});
-        const now = defAfter(room, o);
+        const base = defAfter(tg, {}); const now = defAfter(tg, o);
         tr.querySelector('.def').textContent = base.map((b, i) => (b === now[i] || now[i] == null ? String(b) : `${b} → ${now[i]}`)).filter((v, i, a) => a.indexOf(v) === i).join(', ');
       };
       tr.querySelectorAll('input').forEach((inp) => inp.onchange = () => { const k = inp.dataset.k, max = +inp.max; o[k] = Math.max(0, Math.min(max, Math.floor(+inp.value || 0))); inp.value = o[k]; saveRooms(); showDef(); summary(); });
-      tr.querySelector('select').onchange = (e) => { o.style = e.target.value; saveRooms(); summary(); };
+      tr.querySelectorAll('select').forEach((sel) => sel.onchange = (e) => { o[sel.dataset.s] = e.target.value; saveRooms(); summary(); });
       showDef(); body.appendChild(tr);
-      if (RED_KEYS.some(([k]) => o[k]) || (o.style && o.style !== 'auto')) active++;
     }
-    summary();
+    saveRooms(); summary();
     function summary() {
-      const n = S.ROOMS.filter((r) => { const o = roomOpts[r.key] || {}; return RED_KEYS.some(([k]) => o[k]) || (o.style && o.style !== 'auto'); }).length;
-      $('#redSummary').textContent = n ? `· set for ${n} boss${n > 1 ? 'es' : ''}` : '· none set';
+      const n = TARGETS().filter((tg) => { const o = roomOpts[tg.key] || {}; return RED_KEYS.some(([k]) => o[k]); }).length;
+      const sp = TARGETS().filter((tg) => (roomOpts[tg.key] || {}).spec).length;
+      $('#redSummary').textContent = `· specs in ${sp} room${sp === 1 ? '' : 's'}${n ? ` · defence reduced on ${n} boss${n > 1 ? 'es' : ''}` : ''}`;
     }
   }
   $('#newSeed').onclick = () => { $('#seed').value = 1 + Math.floor(Math.random() * 999999); };
@@ -486,15 +551,17 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
     if (!chosen.length) { $('#runState').textContent = 'Pick at least one set.'; return; }
     const rooms = selectedRooms(); if (!rooms.length) { $('#runState').textContent = 'Include at least one room.'; return; }
     if ($('#randSeed').checked) $('#seed').value = 1 + Math.floor(Math.random() * 999999);
-    const reductions = {}, styles = {};
+    const reductions = {}, styles = {}, specs = {};
     for (const [k, o] of Object.entries(roomOpts)) {
       const r = {}; for (const [rk] of RED_KEYS) if (o[rk]) r[rk] = o[rk];
       if (Object.keys(r).length) reductions[k] = r;
-      if (o.style && o.style !== 'auto') styles[k] = o.style;
+      if (o.style) styles[k] = o.style;
+      if (o.spec) specs[k] = o.spec;
     }
     const opts = {
-      reductions, styles,
-      sets: chosen.map(({ s }) => ({ name: s.name, melee: withSkills(s.melee, s), ranged: withSkills(s.ranged, s), magic: withSkills(s.magic, s) })),
+      reductions, styles, specs, myMix: Object.fromEntries(Object.entries(MIX).map(([k, v]) => [k, v.mix])), blertMix: BLERT ? BLERT.mix : {}, blertRooms: BLERT ? BLERT.rooms : null,
+      specStart: Math.max(0, Math.min(100, +$('#specStart').value || 0)), lightbearer: $('#lightbearer').checked,
+      sets: chosen.map(({ s }) => ({ name: s.name, skills: s.skills, melee: withSkills(s.melee, s), ranged: withSkills(s.ranged, s), ranged2: withSkills(s.ranged2, s), magic: withSkills(s.magic, s), spec1: s.spec1 || null, spec2: s.spec2 || null })),
       setIndex: chosen.map((x) => x.i), rooms, team, runs: Math.max(100, Math.min(20000, +$('#runs').value || 2000)),
       seed: +$('#seed').value || 1, uptime: +$('#uptime').value / 100, useExtra: $('#useExtra').checked, logs: LOGS, extra: EXTRA,
     };
@@ -565,17 +632,20 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       const cells = res.sets.map((s) => {
         const r = s.rooms[key];
         if (!r.ok) return '<td class="err">no weapon that can hit it</td>';
-        const ph = r.phases.map((p) => `${esc(p.label)}: ${p.loadout} (${esc(p.styleName)}), max ${p.maxHit}, ${p.dps.toFixed(1)} dps${p.def != null ? `, boss def ${p.def}` : ''}`).join('<br>');
-        return `<td><span class="t">${fmt(r.stats.median)}</span><span class="range">${fmt(r.stats.p10)}–${fmt(r.stats.p90)}</span><details><summary>Damage</summary><div class="phases">${ph}</div></details></td>`;
+        const ph = r.phases.map((p) => `<b>${esc(p.label)}</b>: ${p.uses.map((u) => `${p.uses.length > 1 ? Math.round(u.w * 100) + '% ' : ''}${LOADOUT_NAMES[u.loadout]} (${esc(u.styleName)}, max ${u.maxHit})`).join(', ')} · ${p.dps.toFixed(1)} dps${p.def != null ? ` · def ${p.def}` : ''}${p.spec ? ` · ${LOADOUT_NAMES[p.spec.loadout]} max ${p.spec.maxHit}` : ''}`).join('<br>');
+        const downs = r.downs ? `<span class="range">${Object.keys(r.downs).sort().map((k) => `${Math.round(r.downs[k] * 100)}% killed in grounded phase ${k}`).join(' · ')}</span>` : '';
+        const sp = r.specsPerPlayer > 0.05 ? `<span class="range">${r.specsPerPlayer.toFixed(1)} specs each</span>` : '';
+        return `<td><span class="t">${fmt(r.stats.median)}</span><span class="range">${fmt(r.stats.p10)}–${fmt(r.stats.p90)}</span>${downs}${sp}<details><summary>Damage</summary><div class="phases">${ph}</div></details></td>`;
       }).join('');
       const logged = first.logged ? `<span class="t">${fmt(first.logged.median)}</span><span class="range">${first.logged.n} of your ${teamName} kills</span>` : `<span class="sub">no ${teamName} logs</span>`;
       const hpTag = first.hpSeen ? `<span class="pill seen" title="Boss HP at this team size, from your logs">HP ${first.hp.toLocaleString()}</span>` : `<span class="pill" title="No logs at this team size; scaled from the sizes you have">HP ~${first.hp.toLocaleString()}</span>`;
       const tmpl = first.templates ? `downtime from ${first.templates} ${first.templateFrom === 1 ? 'solo' : first.templateFrom + '-man'} log${first.templates > 1 ? 's' : ''}` : 'no logs: no downtime modelled';
-      return `<tr><td><strong>${esc(room.name)}</strong> ${hpTag}<span class="range">${tmpl}${first.extra ? ` · +${(first.extra / 0.6).toFixed(1)} dps thrall/mechanics per player` : ''}</span></td>${cells}<td>${logged}</td></tr>`;
+      const bl = first.blert ? `<span class="t">${fmt(first.blert.median)}</span><span class="range">${fmt(first.blert.p10)}–${fmt(first.blert.p90)} · ${first.blert.n} raids</span>` : '<span class="sub">–</span>';
+      return `<tr><td><strong>${esc(room.name)}</strong> ${hpTag}<span class="range">${tmpl}${first.extra ? ` · +${(first.extra / 0.6).toFixed(1)} dps thrall/mechanics per player` : ''}</span></td>${cells}<td>${logged}</td><td>${bl}</td></tr>`;
     }).join('');
-    const trans = res.sets[0].transitions != null ? `<tr><td>Walking between rooms <span class="range">from your raid totals</span></td>${res.sets.map((s) => `<td><span class="t">${s.transitions != null ? fmt(s.transitions) : '–'}</span></td>`).join('')}<td></td></tr>` : '';
+    const trans = res.sets[0].transitions != null ? `<tr><td>Walking between rooms <span class="range">from your raid totals</span></td>${res.sets.map((s) => `<td><span class="t">${s.transitions != null ? fmt(s.transitions) : '–'}</span></td>`).join('')}<td></td><td></td></tr>` : '';
     out.innerHTML = `<div class="summary">${cards}</div>${histogram(res, opts)}
-      <div class="tablewrap"><table class="res"><thead><tr><th>Room</th>${head}<th>Your logs</th></tr></thead><tbody>${rows}${trans}</tbody></table></div>
+      <div class="tablewrap"><table class="res"><thead><tr><th>Room</th>${head}<th>Your logs</th><th>Blert.io</th></tr></thead><tbody>${rows}${trans}</tbody></table></div>
       <p class="note">Times are median, with the middle 80% of raids underneath. Same seed gives the same results, so change one thing in a set and rerun to see what it's worth.</p>`;
   }
 
@@ -591,6 +661,11 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       <h2>How it works</h2>
       <ol>
         <li><strong>Damage.</strong> For every boss phase, each set's melee, ranged and magic loadouts are run through the OSRS DPS formulas (max hit, accuracy, every possible hit) against that boss's real stats. Each player uses whichever loadout does the most there, unless you force a style for that boss; melee is skipped while the Archive Guardian is flying.</li>
+        <li><strong>Weapon mix.</strong> With "My mix", each attack uses a loadout in the same proportions as your own attacks in that room (from your attack animations: Obligator, Twisted bow, Ascension crossbows). "Blert mix" does the same with what teams use on blert.io.</li>
+        <li><strong>Special attacks.</strong> Each player starts every room with the spec energy you set and regains 10% every 30 seconds (15 with Lightbearer). In rooms with a spec weapon picked, a player specs whenever they have the energy, using that loadout's gear with the spec weapon swapped in. Spec damage comes from the DPS calculator (ZCB bolt procs, kisten, claws and so on).</li>
+        <li><strong>Archive Guardian.</strong> Modelled the way it works in your logs: while flying it only lands after a set amount of damage (550 duo, 800 trio, 1,260 five-man), then stays grounded for a set time (35 ticks the first time, about 14–27 after). The results show how often the kill lands in each grounded phase, so you can see your odds of finishing early instead of needing another landing.</li>
+        <li><strong>Bork and the Smorks.</strong> Both have to die: the room HP is split 1,500 to 600 between them, with damage kept even. Each 25% off the Smorks gives Bork more armour, and 30% of Bork's damage is assumed to land while he's stunned by a heavy cannonball (every melee hit lands then).</li>
+        <li><strong>Blert.io.</strong> Room times from ${BLERT ? BLERT.raids.toLocaleString() : 'thousands of'} completed raids on blert.io are shown next to yours for each team size, and their weapon use is available as "Blert mix".</li>
         <li><strong>Defence reduction.</strong> Ralos splats, Elder maul and DWH hits and BGS damage you enter for a boss lower its Defence before the fight, using the same rules as the DPS calculator: Ralos takes 1/8 of the boss's Magic level per splat, Elder maul 35% and DWH 30% of current Defence per hit. Bosses stop at their floor (60% of base for the Guardian, Bork, Ezekiel, Moia, Xarth and Ocellus; Ocellus phase 3 at 150). Magic attacks don't use Defence, so spells don't gain from it.</li>
         <li><strong>Xarth and spells.</strong> Xarth takes 85% extra from water spells, so Water Surge hits much harder there. Grasp spells are mainly for freezing corpses; pick Magic for Xarth to see what casting them costs in kill time.</li>
         <li><strong>Boss HP.</strong> Taken from your logs at each team size (Bork 1,650 duo, 2,390 trio, 3,780 five-man, and so on). Where you have no logs at a size, it's scaled by about 44% of the duo HP per extra player, which is what your logs show.</li>
@@ -601,7 +676,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       <h3>Your logs in this sim</h3><p>${counts}</p>
       <h3>Not modelled yet</h3>
       <ul>
-        <li>Special attack damage itself (only the defence reduction), and different gear for each teammate (everyone uses the same set).</li>
+        <li>Different gear for each teammate (everyone uses the same set), and spec energy restores during a room.</li>
         <li>The Dagon'hai trio, since there are no completed kills of it in your logs.</li>
         <li>Solo Bork, Moia and Ocellus HP, and team Ezekiel and Dreadnoth HP, are estimates.</li>
       </ul>
@@ -620,13 +695,14 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
 
   // ---------- boot ----------
   if (!E || !S) { $('#engineState').innerHTML = '<span class="err">The DPS engine didn\'t load. Reload the page.</span>'; return; }
-  Promise.all([fetch('rooms.json').then((r) => r.json()), fetch('extra.json').then((r) => r.json())]).then(([logs, extra]) => {
-    LOGS = logs; EXTRA = extra;
+  Promise.all([fetch('rooms.json').then((r) => r.json()), fetch('extra.json').then((r) => r.json()),
+    fetch('mix.json').then((r) => r.json()).catch(() => ({})), fetch('blert.json').then((r) => r.json()).catch(() => null)]).then(([logs, extra, mix, blert]) => {
+    LOGS = logs; EXTRA = extra; MIX = mix || {}; BLERT = blert; renderRed();
     const kills = Object.values(logs).reduce((a, d) => a + Object.values(d).reduce((b, v) => b + v.length, 0), 0);
     $('#engineState').textContent = `${E.items.length.toLocaleString()} items · ${kills} logged kills`;
     $('#runBtn').disabled = false; renderHow();
   }).catch(() => { $('#engineState').innerHTML = '<span class="err">Couldn\'t load the log data. Reload the page.</span>'; });
-  renderSetTabs(); renderEditor(); renderPath(); renderChips(); renderRed(); renderEmptyResults(); route();
+  renderSetTabs(); renderEditor(); renderPath(); renderChips(); renderEmptyResults(); route();
 })();
 </script>
 

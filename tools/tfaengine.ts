@@ -66,10 +66,17 @@ export function monsterFor(id: number, version: string, partySize: number, phase
 }
 
 /** Hit distribution for one attack: [[damage, probability], ...], plus speed and max hit. */
-export function attackProfile(l: Loadout, monsterId: number, version: string, partySize: number, phase?: string, red?: Reductions) {
+export function attackProfile(l: Loadout, monsterId: number, version: string, partySize: number, phase?: string, red?: Reductions, spec?: boolean) {
   const monster = monsterFor(monsterId, version, partySize, phase, red);
   const player = buildPlayer(l, monster);
-  const calc = new PlayerVsNPCCalc(player, monster, { loadoutName: 'sim', disableMonsterScaling: false } as any);
+  let calc = new PlayerVsNPCCalc(player, monster, { loadoutName: 'sim', disableMonsterScaling: false } as any);
+  let specCost: number | undefined;
+  if (spec) {
+    specCost = calc.getSpecCost();
+    const sc = specCost ? calc.getSpecCalc() : null;
+    if (!sc) throw new Error('No special attack for ' + (player.equipment.weapon?.name ?? 'no weapon'));
+    calc = sc;
+  }
   const dist = calc.getDistribution();
   const flat = new Map<number, number>();
   for (const h of dist.asHistogram()) if (h.value > 0) flat.set(Number(h.name), (flat.get(Number(h.name)) ?? 0) + h.value);
@@ -81,11 +88,13 @@ export function attackProfile(l: Loadout, monsterId: number, version: string, pa
     accuracy: calc.getHitChance(),
     dps: calc.getDps(),
     def: (calc as any).monster?.skills?.def,
+    specCost,
     style: player.style.type,
     styleName: player.style.name,
   };
 }
 
+export { WEAPON_SPEC_COSTS as specCosts } from '@/lib/Equipment';
 export const items = availableEquipment.map((e) => ({ id: e.id, name: e.name, version: e.version, slot: e.slot, speed: e.speed, category: e.category, twoHanded: e.isTwoHanded }));
 export const potions = Object.entries(PotionMap).map(([k, v]) => ({ id: Number(k), name: v.name }));
 export const prayers = Object.entries(PrayerMap).map(([k, v]: any) => ({ id: Number(k), name: v.name, combat: v.combatStyle }));
