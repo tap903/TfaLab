@@ -61,7 +61,8 @@ export function monsterFor(id: number, version: string, partySize: number, phase
   const base = createMonsterInputs(id);
   const defenceReductions = { ...base.defenceReductions } as any;
   for (const [k, v] of Object.entries(red ?? {})) if (k in defenceReductions && v != null) defenceReductions[k] = typeof v === 'boolean' ? v : Math.max(0, Math.floor(Number(v) || 0));
-  const inputs = { ...base, partySize, phase, defenceReductions } as any;
+  // TFA bosses have well over 500 HP for most of a fight, so ruby bolt procs hit their cap; the calculator's stored HP for some phases is far lower
+  const inputs = { ...base, partySize, phase, defenceReductions, monsterCurrentHp: Math.max(base.monsterCurrentHp || 0, 1000) } as any;
   return { ...(m as any), inputs } as Monster;
 }
 

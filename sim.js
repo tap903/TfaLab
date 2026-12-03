@@ -99,7 +99,10 @@
    */
   function attack(p, R, st, i, t) {
     let o;
-    if (p.spec && st.energy[i] >= p.spec.cost) { o = p.spec; st.energy[i] -= p.spec.cost; st.specs++; }
+    // specs: each player has a list of spec weapons to use, in order, whenever they have the energy
+    const sp = p.specs && !st.noSpec ? p.specs[i % p.specs.length] : null;
+    const use = sp && sp.find((x) => st.energy[i] >= x.cost);
+    if (use) { o = use; st.energy[i] -= use.cost; st.specs++; }
     else { const r = R(); let a = 0; o = p.opts[p.opts.length - 1]; for (const x of p.opts) { a += x.w; if (r < a) { o = x; break; } } }
     const r = R(); let k = 0; while (k < o.cum.length - 1 && r > o.cum[k]) k++;
     st.debt[i] += o.speed * st.slack; const late = Math.floor(st.debt[i]); st.debt[i] -= late;
@@ -155,6 +158,7 @@
         state = 'fly'; shield = shieldHp;
       }
       const flying = state === 'fly';
+      st.noSpec = flying; // specs are saved for when it's grounded
       const p = profiles[flying ? 0 : 1];
       for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); if (flying) shield -= d; else hp -= d * form; }
       if (thrall) { if (flying) shield -= thrall * n; else hp -= thrall * n * form; }
@@ -198,8 +202,10 @@
    */
   function profilesFor(E, set, room, n, opts) {
     const o = opts || {};
-    const specKey = (o.specs || {})[room.key];
-    const sl = specKey ? specLoadout(set, set[specKey]) : null;
+    // spec plan: 'spec1', 'spec2', 'both' (spec 1 when affordable, else spec 2), 'split' (players alternate: one uses spec 1, the next spec 2)
+    const plan = (o.specs || {})[room.key] || '';
+    const specKeys = plan === 'both' || plan === 'split' ? ['spec1', 'spec2'] : plan ? [plan] : [];
+    const sls = specKeys.map((k) => [k, specLoadout(set, set[k])]).filter(([, l]) => l);
     return room.phases.map((ph) => {
       const target = ph.target || room.key;
       const red = (o.reductions || {})[target] || null;
@@ -225,11 +231,12 @@
       else w = { [best]: 1 };
       const tot = Object.values(w).reduce((a, b) => a + b, 0);
       const list = Object.entries(w).map(([k, v]) => Object.assign({}, avail[k], { w: v / tot, loadout: k })).sort((a, b) => b.w - a.w);
-      let spec = null;
-      if (sl) { const p = prof(E, sl, ph, n, red, true); if (p && p.specCost) spec = Object.assign(p, { cost: p.specCost, loadout: specKey }); }
+      const made = sls.map(([k, l]) => { const p = prof(E, l, ph, n, red, true); return p && p.specCost ? Object.assign(p, { cost: p.specCost, loadout: k }) : null; }).filter(Boolean);
+      const specs = !made.length ? null : plan === 'split' ? made.map((x) => [x]) : [made];
+      const spec = made[0] || null;
       // average damage per tick when not speccing, for the results table
       const dps = list.reduce((a, x) => a + x.w * x.expected, 0) / list.reduce((a, x) => a + x.w * x.speed, 0) / 0.6;
-      return { opts: list, spec, dps, def: list[0].def, label: ph.label };
+      return { opts: list, spec, specs, dps, def: list[0].def, label: ph.label };
     });
   }
 

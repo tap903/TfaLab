@@ -168,7 +168,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
           <label class="inline sub" for="lightbearer"><input id="lightbearer" type="checkbox"> Lightbearer (spec regenerates twice as fast)</label></div>
       </div>
       <details id="redBox" style="margin-top:16px"><summary><strong>Weapons, specs and defence reduction per boss</strong> <span class="sub" id="redSummary"></span></summary>
-        <p class="sub" style="margin:8px 0 0">Enter the special attacks that land on each boss (Ralos: each splat that hits; Elder maul, DWH: hits that land; BGS: total damage). They're applied before the fight starts, with each boss's defence floor. Weapons: "My mix" switches loadouts in the same proportions as your own logs (e.g. Ascension and bow at the Guardian), "Blert mix" uses what teams on blert.io use, "Best DPS" picks the strongest loadout for each phase, or force one. Spec: which spec weapon (Gear tab) players use in that room whenever they have the energy.</p>
+        <p class="sub" style="margin:8px 0 0">Enter the special attacks that land on each boss (Ralos: each splat that hits; Elder maul, DWH: hits that land; BGS: total damage). They're applied before the fight starts, with each boss's defence floor. Weapons: "My mix" switches loadouts in the same proportions as your own logs (e.g. Ascension and bow at the Guardian), "Blert mix" uses what teams on blert.io use, "Best DPS" picks the strongest loadout for each phase, or force one. Spec: which spec weapon (Gear tab) players use in that room whenever they have the energy; "Players split" gives every other player spec 2. At the Guardian, specs are saved for when it's grounded.</p>
         <div class="redwrap"><table class="red" id="redTable"></table></div>
       </details>
       <div class="row" style="margin-top:16px">
@@ -520,7 +520,7 @@ summary { cursor: pointer; color: var(--muted); font-size: .85rem }
       const mixNote = tg.key !== 'smorks' && MIX[tg.key] ? `My logs: ${Object.entries(MIX[tg.key].mix).map(([k, v]) => `${LOADOUT_NAMES[k]} ${Math.round(v * 100)}%`).join(', ')}` : '';
       tr.innerHTML = `<td>${esc(tg.name)}</td>
         <td><select data-s="style" aria-label="${esc(tg.name)} weapons" title="${esc(mixNote)}">${WEAPON_MODES.map(([v, n]) => `<option value="${v}" ${o.style === v ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
-        <td>${tg.spec ? `<select data-s="spec" aria-label="${esc(tg.name)} spec">${[['', 'None'], ['spec1', 'Spec 1'], ['spec2', 'Spec 2']].map(([v, n]) => `<option value="${v}" ${(o.spec || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>` : '<span class="sub">with Bork</span>'}</td>
+        <td>${tg.spec ? `<select data-s="spec" aria-label="${esc(tg.name)} spec">${[['', 'None'], ['spec1', 'Spec 1'], ['spec2', 'Spec 2'], ['both', 'Spec 1, then 2'], ['split', 'Players split 1 / 2']].map(([v, n]) => `<option value="${v}" ${(o.spec || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>` : '<span class="sub">with Bork</span>'}</td>
         ${RED_KEYS.map(([k, n, max]) => `<td><input type="number" min="0" max="${max}" value="${o[k] || 0}" data-k="${k}" aria-label="${esc(tg.name)} ${n}"></td>`).join('')}
         <td class="def"></td>`;
       const showDef = () => {
