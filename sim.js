@@ -33,11 +33,17 @@
         { label: 'Phase 4', id: 16677, version: 'Phase 3', share: 2625 / 8750, phase: 'Phase 4 Standard' }] },
   ];
 
-  // Archive Guardian, from my logs: damage to force each landing, and grounded window lengths (ticks)
+  // Archive Guardian. HP and the enrage rule from blert.io (225 kills); shield and grounded lengths from my logs.
+  // Flying: damage only breaks its shield (shield HP), then it's grounded for a set time and takes real damage.
+  // When it lifts off, if its HP is at or below a third it enrages: one more shield, then it stays grounded until it dies.
   const AG = {
-    fly: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
+    hp: { 1: 1100, 2: 1100, 3: 1600, 4: 2060, 5: 2520 },
+    shield: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
+    enrageAt: 1 / 3,
     firstDown: 35,
     laterDown: { 1: [41, 47, 58], 2: [14, 14, 15, 17, 17, 20, 23, 27], 3: [14, 14, 15, 17, 17, 17, 19, 22], 4: [14, 15, 16, 17, 18, 20], 5: [14, 14, 15, 16, 17] },
+    // share of kills that skip the second grounded phase on blert.io
+    blertSkip: { 1: 0, 2: 0.22, 3: 0.27, 4: 0.2, 5: 0.18 },
   };
 
   // Extra boss HP per player beyond two, as a share of the duo HP (seen in the logs: 0.43-0.49)
@@ -126,22 +132,29 @@
     return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs };
   }
 
-  /** Archive Guardian: flying until a chunk of damage lands, then grounded for a set time, repeat. Returns the grounded window it died in. */
-  function simulateAG(hp, profiles, tmpl, R, thrall, uptime, n, spec) {
-    let t = tmpl ? tmpl.lead : 6; let dmg = 0; let downs = 0;
+  /** Archive Guardian: returns the time, how many normal grounded phases it took (the enrage landing isn't counted), and HP left after the first. */
+  function simulateAG(n, profiles, tmpl, R, thrall, uptime, spec) {
+    const k = Math.min(5, Math.max(1, n));
+    const hp0 = AG.hp[k], shieldHp = AG.shield[k], later = AG.laterDown[k];
+    let t = tmpl ? tmpl.lead : 6; let hp = hp0; let downs = 0; let afterFirst = null;
     const st = newState(n, R, t, uptime, spec);
-    const chunk = AG.fly[Math.min(5, Math.max(1, n))];
-    const later = AG.laterDown[Math.min(5, Math.max(1, n))];
-    let flying = true, need = chunk, until = 0, guard = 0;
-    while (dmg < hp && guard++ < 100000) {
-      if (flying && need <= 0) { flying = false; downs++; until = t + (downs === 1 ? AG.firstDown : later[Math.floor(R() * later.length)]); }
-      else if (!flying && t >= until) { flying = true; need = chunk; }
+    let state = 'fly', shield = shieldHp, until = 0, enraged = false, guard = 0;
+    while (hp > 0 && guard++ < 100000) {
+      if (state === 'fly' && shield <= 0) {
+        if (enraged) state = 'final';
+        else { state = 'down'; downs++; until = t + (downs === 1 ? AG.firstDown : later[Math.floor(R() * later.length)]); }
+      } else if (state === 'down' && t >= until) {
+        if (downs === 1) afterFirst = hp / hp0;
+        if (hp <= hp0 * AG.enrageAt) enraged = true;
+        state = 'fly'; shield = shieldHp;
+      }
+      const flying = state === 'fly';
       const p = profiles[flying ? 0 : 1];
-      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); dmg += d; if (flying) need -= d; }
-      if (thrall) { dmg += thrall * n; if (flying) need -= thrall * n; }
+      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); if (flying) shield -= d; else hp -= d; }
+      if (thrall) { if (flying) shield -= thrall * n; else hp -= thrall * n; }
       tick(st); t++;
     }
-    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, endedFlying: flying };
+    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, afterFirst };
   }
 
   function stats(a) {
@@ -192,7 +205,8 @@
       let w = {};
       const best = keys.reduce((a, k) => (avail[k].dps > avail[a].dps ? k : a), keys[0]);
       if (mode === 'mine' || mode === 'blert') {
-        const mix = ((mode === 'mine' ? o.myMix : o.blertMix) || {})[room.key] || {};
+        const src = (mode === 'mine' ? o.myMix : o.blertMix) || {};
+        const mix = src[room.key + '|' + ph.label] || src[room.key] || {};
         for (const [k, v] of Object.entries(mix)) {
           let to = k;
           if (!avail[to] && k === 'ranged2') to = 'ranged';
@@ -227,20 +241,21 @@
       const perRoomTimes = [];
       for (const room of rooms) {
         const n = opts.team;
-        const hpInfo = S.hpFor(room, n, opts.logs);
+        const hpInfo = room.kind === 'ag' ? { hp: S.AG.hp[Math.min(5, Math.max(1, n))], seen: true } : S.hpFor(room, n, opts.logs);
         const tm = S.templatesFor(room, n, opts.logs);
         const prof = profilesFor(E, set, room, n, opts);
         const ok = prof.every((p) => p);
         const extra = opts.useExtra ? S.extraFor(room, n, opts.extra) : 0;
-        const times = []; const downs = {}; let specs = 0;
+        const times = []; const downs = {}; let specs = 0; const firstLeft = [];
         if (ok) {
           for (let i = 0; i < opts.runs; i++) {
             const tmpl = tm.list.length ? tm.list[Math.floor(R() * tm.list.length)] : null;
             const r = room.kind === 'ag'
-              ? S.simulateAG(hpInfo.hp, prof, tmpl, R, extra, opts.uptime, n, specCfg)
+              ? S.simulateAG(n, prof, tmpl, R, extra, opts.uptime, specCfg)
               : S.simulateRoom(room, hpInfo.hp, prof, tmpl, R, extra, opts.uptime, n, specCfg);
             times.push(r.time); specs += r.specs;
             if (r.downs != null) downs[r.downs] = (downs[r.downs] || 0) + 1;
+            if (r.afterFirst != null) firstLeft.push(r.afterFirst);
             done++; if (done % 200 === 0 && progress) progress(done / totalWork);
           }
         } else { done += opts.runs; }
@@ -254,6 +269,8 @@
           stats: ok ? S.stats(times) : null,
           specsPerPlayer: ok ? specs / opts.runs / n : 0,
           downs: room.kind === 'ag' && ok ? Object.fromEntries(Object.entries(downs).map(([k, v]) => [k, v / opts.runs])) : null,
+          agFirstLeft: firstLeft.length ? S.median(firstLeft) : null,
+          agBlertSkip: room.kind === 'ag' ? S.AG.blertSkip[Math.min(5, Math.max(1, n))] : null,
           logged: logged ? { n: logged.length, median: S.median(logged.map((x) => x.dur)) } : null,
           blert: bl || null,
         };
