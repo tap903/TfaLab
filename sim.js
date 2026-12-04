@@ -38,6 +38,7 @@
   // Flying: damage only breaks its shield (shield HP), then it's grounded for a set time and takes real damage.
   // When it lifts off, if its HP is at or below a third it enrages: one more shield, then it stays grounded until it dies.
   const FORM_SD = 0;
+  const BOSS_SHARE = { 2: { first: 0.7, later: 0.9, enraged: 1.3, final: 1.0 }, 3: { first: 0.85, later: 0.9, enraged: 1.45, final: 1.15 } };
   const AG = {
     hp: { 1: 1100, 2: 1100, 3: 1600, 4: 2060, 5: 2520 },
     shield: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
@@ -48,6 +49,12 @@
     // kill-to-kill spread in grounded-phase damage beyond hit luck, fitted to my logs (first grounded phase: 16% spread in trio)
     formSd: FORM_SD,
     firstDown: 35,
+    // Inert Guardian kills while it flies: each takes 40% of the shield off. Kill times (ticks into the flying phase), from my logs
+    inertKills: {"3|first": [[21, 26], [28], [21, 27], [23, 25], [26], [27], [30], [24], [29], [26, 27], [31], [33], [23, 25], [22, 29], [20, 29], [24, 25], [24, 27], [25], [22], [23], [26], [25], [29], [29]], "3|later": [[33], [30], [24], [22], [31], [28], [32], [23], [], [], [48], [25], [23], [25], [27], [23], [28]], "3|enraged": [[], [], [24], [34], [24], [24], [24], [24], [24], [24], [24], [24], [22], [44], [24], [24], [22], [24], [24], [], [], [22], [], [22]], "2|first": [[27], [27, 28], [29], [25, 25], [27, 27], [24, 27], [26, 31], [27], [23, 31], [28], [30, 33], [29], [26], [25]], "2|later": [[], [31], [], [27], [], [36], [34]], "2|enraged": [[24], [], [24], [24], [], [21], [24, 32], [22, 25], [22], [24], [24], [22], [24], [22]], "1|first": [[38], [33], [33], [40], [39]], "1|later": [[48], [], [61], [], [], [29], [], [37], [], [82], []], "1|enraged": [[24], [24], [24], [24], [24]], "5|first": [[22]], "5|later": [[28]], "5|enraged": [[24]]},
+    // share of the team's ranged damage that goes into the boss while it flies (the rest is on the Inert Guardians); fitted to my logs
+    bossShare: BOSS_SHARE,
+    // Death Charge: an inert kill gives one player some spec back
+    inertSpec: 15,
     // flying and later grounded lengths (ticks) by team size, from my logs
     flyTicks: {"3": {"first": [28, 30, 30, 30, 31, 32, 32, 33, 33, 33, 33, 34, 34, 34, 34, 34, 34, 35, 36, 39, 39, 41, 41, 42], "later": [37, 37, 38, 40, 41, 42, 42, 42, 43, 45, 46, 47, 49, 49, 55, 58, 61], "enraged": [23, 24, 24, 24, 24, 24, 24, 24, 25, 25, 27, 28, 29, 30, 31, 31, 32, 35, 36, 37, 37, 44, 50, 50], "laterDown": [14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 17, 17, 17, 17, 17, 29]}, "2": {"first": [32, 32, 33, 33, 34, 34, 35, 36, 37, 37, 38, 40, 41, 42], "later": [37, 42, 45, 47, 49, 60, 70], "enraged": [24, 24, 24, 25, 27, 29, 29, 29, 30, 30, 31, 34, 36, 40], "laterDown": [14, 14, 14, 14, 14, 17, 23]}, "1": {"first": [95, 96, 97, 98, 101], "later": [86, 99, 100, 100, 101, 106, 110, 115, 116, 121, 127], "enraged": [38, 55, 65, 65, 65], "laterDown": [14, 14, 17, 20, 41, 41, 41, 41, 41, 47, 47]}, "5": {"first": [35], "later": [33], "enraged": [29], "laterDown": [14]}},
     // kisten specs on the grounded Guardian land harder than the calculator predicts (my logs: 65 a spec over 75 specs, calculator 58)
@@ -156,40 +163,52 @@
   function simulateAG(n, profiles, tmpl, R, _extra, uptime, spec, mates) {
     const mate = mates != null ? mates : 1;
     const k = Math.min(5, Math.max(1, n));
-    const fk = AG.flyTicks[k] && AG.flyTicks[k].first.length >= 5 ? k : (k === 1 ? 1 : k === 2 ? 2 : 3);
+    const fk = AG.flyTicks[k] && AG.flyTicks[k].first.length >= 5 ? k : (k <= 2 ? k : 3);
     const FL = AG.flyTicks[fk];
     const pick = (a) => a[Math.floor(R() * a.length)];
-    const hp0 = AG.hp[k];
-    let t = tmpl ? tmpl.lead : 5; let hp = hp0; let downs = 0; let afterFirst = null; let flies = 0;
+    const hp0 = AG.hp[k], S0 = AG.shield[k];
+    let t = tmpl ? tmpl.lead : 5; let hp = hp0; let downs = 0; let afterFirst = null;
     const st = newState(n, R, t, uptime, spec);
     const base = st.slack;
-    let state = 'fly', until = t + pick(FL.first), enraged = false, guard = 0, form = 1;
-    flies = 1;
+    let state, until = 0, enraged = false, guard = 0, flyStart = 0, kills = [], kind = 'first', shield = S0;
+    const flyLens = [];
+    const fly = (kd) => {
+      state = 'fly'; kind = kd; flyStart = t; shield = S0;
+      const list = AG.inertKills[fk + '|' + kd] || AG.inertKills['3|' + kd] || [[25]];
+      kills = pick(list).slice();
+    };
+    fly('first');
     while (hp > 0 && guard++ < 100000) {
-      if (state === 'fly' && t >= until) {
-        form = Math.max(0.4, 1 + AG.formSd * gauss(R));
+      if (state === 'fly' && shield <= 0) {
+        flyLens.push([kind, t - flyStart]);
         if (enraged) state = 'final';
         else { state = 'down'; downs++; until = t + (downs === 1 ? AG.firstDown : pick(FL.laterDown)); }
         for (let i = 0; i < n; i++) st.next[i] = t + 1;
       } else if (state === 'down' && t >= until) {
         if (downs === 1) afterFirst = hp / hp0;
         if (hp <= hp0 * AG.enrageAt) enraged = true;
-        state = 'fly'; flies++; until = t + pick(enraged ? FL.enraged : FL.later);
+        fly(enraged ? 'enraged' : 'later');
       }
       const flying = state === 'fly';
       st.noSpec = flying; // specs are saved for when it's grounded
       st.slack = flying ? base : 0;
-      if (!flying) {
-        const p = profiles[state === 'final' && profiles[2] ? 2 : 1];
-        for (let i = 0; i < n; i++) if (st.next[i] <= t) hp -= attack(p, R, st, i, t) * form * (i ? mate : 1);
-        hp -= AG.thrall * n;
+      if (flying) {
+        while (kills.length && t - flyStart >= kills[0]) {
+          kills.shift(); shield -= 0.4 * S0;
+          st.energy[0] = Math.min(100, st.energy[0] + AG.inertSpec);
+        }
+        const share = (AG.bossShare[k] || AG.bossShare[3])[kind];
+        for (let i = 0; i < n; i++) if (st.next[i] <= t) shield -= attack(profiles[0], R, st, i, t) * share * (i ? mate : 1);
+        shield -= AG.thrall * n;
       } else {
-        // flying: attacks go into the shield/adds; keep the cadence so spec energy and timing carry on
-        for (let i = 0; i < n; i++) if (st.next[i] <= t) attack(profiles[0], R, st, i, t);
+        const p = profiles[state === 'final' && profiles[2] ? 2 : 1];
+        const f = state === 'final' ? (AG.bossShare[k] || AG.bossShare[3]).final : 1;
+        for (let i = 0; i < n; i++) if (st.next[i] <= t) hp -= attack(p, R, st, i, t) * f * (i ? mate : 1);
+        hp -= AG.thrall * n;
       }
       tick(st); t++;
     }
-    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, afterFirst };
+    return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, afterFirst, flyLens };
   }
 
   function stats(a) {
