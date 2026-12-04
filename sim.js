@@ -8,7 +8,8 @@
       // flying: takes a fixed chunk of damage, ranged/magic only; grounded: a timed window, anything hits
       phases: [
         { label: 'Flying', id: 16659, version: 'Flying', noMelee: true },
-        { label: 'Grounded', id: 16659, version: 'Grounded' }] },
+        { label: 'Grounded', id: 16659, version: 'Grounded' },
+        { label: 'Enraged', id: 16659, version: 'Grounded' }] },
     { key: 'bork', name: 'Bork + Smorks', log: 'Bork', slot: 2, transition: 12, baseHp: 2100,
       // Bork 1,500 and the Smorks 600 base HP; teams keep damage even, and each 25% off the Smorks gives Bork more armour
       phases: [0, 1, 2, 3].flatMap((q) => {
@@ -36,14 +37,21 @@
   // Archive Guardian. HP and the enrage rule from blert.io (225 kills); shield and grounded lengths from my logs.
   // Flying: damage only breaks its shield (shield HP), then it's grounded for a set time and takes real damage.
   // When it lifts off, if its HP is at or below a third it enrages: one more shield, then it stays grounded until it dies.
-  const FORM_SD = 0.12;
+  const FORM_SD = 0;
   const AG = {
     hp: { 1: 1100, 2: 1100, 3: 1600, 4: 2060, 5: 2520 },
     shield: { 1: 550, 2: 550, 3: 800, 4: 1030, 5: 1260 },
-    enrageAt: 1 / 3,
+    // lifts off at 34% HP or less: enrage (exact: 0.336 skipped, 0.341 didn't, across blert.io and my logs)
+    enrageAt: 0.34,
+    // thrall damage per player per tick while grounded (my logs: about 6 per player in a 35-tick grounded phase)
+    thrall: 0.18,
     // kill-to-kill spread in grounded-phase damage beyond hit luck, fitted to my logs (first grounded phase: 16% spread in trio)
     formSd: FORM_SD,
     firstDown: 35,
+    // flying and later grounded lengths (ticks) by team size, from my logs
+    flyTicks: {"3": {"first": [28, 30, 30, 30, 31, 32, 32, 33, 33, 33, 33, 34, 34, 34, 34, 34, 34, 35, 36, 39, 39, 41, 41, 42], "later": [37, 37, 38, 40, 41, 42, 42, 42, 43, 45, 46, 47, 49, 49, 55, 58, 61], "enraged": [23, 24, 24, 24, 24, 24, 24, 24, 25, 25, 27, 28, 29, 30, 31, 31, 32, 35, 36, 37, 37, 44, 50, 50], "laterDown": [14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 17, 17, 17, 17, 17, 29]}, "2": {"first": [32, 32, 33, 33, 34, 34, 35, 36, 37, 37, 38, 40, 41, 42], "later": [37, 42, 45, 47, 49, 60, 70], "enraged": [24, 24, 24, 25, 27, 29, 29, 29, 30, 30, 31, 34, 36, 40], "laterDown": [14, 14, 14, 14, 14, 17, 23]}, "1": {"first": [95, 96, 97, 98, 101], "later": [86, 99, 100, 100, 101, 106, 110, 115, 116, 121, 127], "enraged": [38, 55, 65, 65, 65], "laterDown": [14, 14, 17, 20, 41, 41, 41, 41, 41, 47, 47]}, "5": {"first": [35], "later": [33], "enraged": [29], "laterDown": [14]}},
+    // kisten specs on the grounded Guardian land harder than the calculator predicts (my logs: 65 a spec over 75 specs, calculator 58)
+    kistenScale: 1.11,
     laterDown: { 1: [41, 47, 58], 2: [14, 14, 15, 17, 17, 20, 23, 27], 3: [14, 14, 15, 17, 17, 17, 19, 22], 4: [14, 15, 16, 17, 18, 20], 5: [14, 14, 15, 16, 17] },
     // share of kills that skip the second grounded phase on blert.io
     blertSkip: { 1: 0, 2: 0.22, 3: 0.27, 4: 0.2, 5: 0.18 },
@@ -139,29 +147,46 @@
     return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs };
   }
 
-  /** Archive Guardian: returns the time, how many normal grounded phases it took (the enrage landing isn't counted), and HP left after the first. */
-  function simulateAG(n, profiles, tmpl, R, thrall, uptime, spec) {
+  /**
+   * Archive Guardian, rebuilt from my logs and blert.io:
+   * - flying phases: the shield is mostly broken by mechanics, so their length comes straight from my logs
+   * - grounded: 35 ticks the first time, then 14-17; everyone stacked on it, first hits the tick after it lands
+   * - lifts off at 34% HP or less: enrage, one more flying phase, then it lands for good until it dies
+   */
+  function simulateAG(n, profiles, tmpl, R, _extra, uptime, spec, mates) {
+    const mate = mates != null ? mates : 1;
     const k = Math.min(5, Math.max(1, n));
-    const hp0 = AG.hp[k], shieldHp = AG.shield[k], later = AG.laterDown[k];
-    let t = tmpl ? tmpl.lead : 6; let hp = hp0; let downs = 0; let afterFirst = null;
+    const fk = AG.flyTicks[k] && AG.flyTicks[k].first.length >= 5 ? k : (k === 1 ? 1 : k === 2 ? 2 : 3);
+    const FL = AG.flyTicks[fk];
+    const pick = (a) => a[Math.floor(R() * a.length)];
+    const hp0 = AG.hp[k];
+    let t = tmpl ? tmpl.lead : 5; let hp = hp0; let downs = 0; let afterFirst = null; let flies = 0;
     const st = newState(n, R, t, uptime, spec);
-    let state = 'fly', shield = shieldHp, until = 0, enraged = false, guard = 0, form = 1;
+    const base = st.slack;
+    let state = 'fly', until = t + pick(FL.first), enraged = false, guard = 0, form = 1;
+    flies = 1;
     while (hp > 0 && guard++ < 100000) {
-      if (state === 'fly' && shield <= 0) {
-        // how well the team plays each grounded phase (getting to it, spec timing, big hits): varies from kill to kill
+      if (state === 'fly' && t >= until) {
         form = Math.max(0.4, 1 + AG.formSd * gauss(R));
         if (enraged) state = 'final';
-        else { state = 'down'; downs++; until = t + (downs === 1 ? AG.firstDown : later[Math.floor(R() * later.length)]); }
+        else { state = 'down'; downs++; until = t + (downs === 1 ? AG.firstDown : pick(FL.laterDown)); }
+        for (let i = 0; i < n; i++) st.next[i] = t + 1;
       } else if (state === 'down' && t >= until) {
         if (downs === 1) afterFirst = hp / hp0;
         if (hp <= hp0 * AG.enrageAt) enraged = true;
-        state = 'fly'; shield = shieldHp;
+        state = 'fly'; flies++; until = t + pick(enraged ? FL.enraged : FL.later);
       }
       const flying = state === 'fly';
       st.noSpec = flying; // specs are saved for when it's grounded
-      const p = profiles[flying ? 0 : 1];
-      for (let i = 0; i < n; i++) if (st.next[i] <= t) { const d = attack(p, R, st, i, t); if (flying) shield -= d; else hp -= d * form; }
-      if (thrall) { if (flying) shield -= thrall * n; else hp -= thrall * n * form; }
+      st.slack = flying ? base : 0;
+      if (!flying) {
+        const p = profiles[state === 'final' && profiles[2] ? 2 : 1];
+        for (let i = 0; i < n; i++) if (st.next[i] <= t) hp -= attack(p, R, st, i, t) * form * (i ? mate : 1);
+        hp -= AG.thrall * n;
+      } else {
+        // flying: attacks go into the shield/adds; keep the cadence so spec energy and timing carry on
+        for (let i = 0; i < n; i++) if (st.next[i] <= t) attack(profiles[0], R, st, i, t);
+      }
       tick(st); t++;
     }
     return { time: (t + (tmpl ? tmpl.tail : 6)) * T, specs: st.specs, downs, afterFirst };
@@ -231,7 +256,12 @@
       else w = { [best]: 1 };
       const tot = Object.values(w).reduce((a, b) => a + b, 0);
       const list = Object.entries(w).map(([k, v]) => Object.assign({}, avail[k], { w: v / tot, loadout: k })).sort((a, b) => b.w - a.w);
-      const made = sls.map(([k, l]) => { const p = prof(E, l, ph, n, red, true); return p && p.specCost ? Object.assign(p, { cost: p.specCost, loadout: k }) : null; }).filter(Boolean);
+      const made = sls.map(([k, l]) => {
+        const p = prof(E, l, ph, n, red, true); if (!(p && p.specCost)) return null;
+        const wname = ((E.items.find((x) => x.id === l.equipment.weapon) || {}).name) || '';
+        if (room.kind === 'ag' && wname === 'Crimson kisten') { const f = S.AG.kistenScale; p.vals = p.vals.map((v) => v * f); p.expected *= f; }
+        return Object.assign(p, { cost: p.specCost, loadout: k });
+      }).filter(Boolean);
       const specs = !made.length ? null : plan === 'split' ? made.map((x) => [x]) : [made];
       const spec = made[0] || null;
       // average damage per tick when not speccing, for the results table
@@ -264,7 +294,7 @@
           for (let i = 0; i < opts.runs; i++) {
             const tmpl = tm.list.length ? tm.list[Math.floor(R() * tm.list.length)] : null;
             const r = room.kind === 'ag'
-              ? S.simulateAG(n, prof, tmpl, R, extra, opts.uptime, specCfg)
+              ? S.simulateAG(n, prof, tmpl, R, extra, opts.uptime, specCfg, opts.mateScale)
               : S.simulateRoom(room, hpInfo.hp, prof, tmpl, R, extra, opts.uptime, n, specCfg);
             times.push(r.time); specs += r.specs;
             if (r.downs != null) downs[r.downs] = (downs[r.downs] || 0) + 1;
